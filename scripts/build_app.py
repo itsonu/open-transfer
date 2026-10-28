@@ -16,6 +16,11 @@ native window (WebView2 on Windows, WKWebView on macOS):
     dist/open-transfer-macos-<arch>.dmg        macOS ("Open Transfer.app", ad-hoc signed;
                                                arch is arm64 or x64)
 
+On macOS, ``OT_SIGN_IDENTITY`` (e.g. ``Developer ID Application: Name (TEAMID)``)
+signs the app and the .dmg with the hardened runtime instead, and
+``OT_NOTARY_PROFILE`` (a ``xcrun notarytool store-credentials`` profile) also
+notarizes the .dmg and staples the ticket to it.
+
 Build on each OS you want to ship for (PyInstaller doesn't cross-compile).
 Uses an isolated ``.build-venv`` so your own environment is left alone, then
 smoke-tests the result: the command-line app by starting it and calling
@@ -51,6 +56,10 @@ WORK = ROOT / "build" / "pyinstaller"
 ICONS = ROOT / "build" / "icons"
 EXE = DIST / ("open-transfer.exe" if os.name == "nt" else "open-transfer")
 APP_NAME = "Open Transfer"
+ENTITLEMENTS = ROOT / "packaging" / "macos.entitlements"
+SIGN_IDENTITY = os.environ.get("OT_SIGN_IDENTITY")
+NOTARY_PROFILE = os.environ.get("OT_NOTARY_PROFILE")
+MACHO_MAGIC = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
 IS_MAC = sys.platform == "darwin"
 IS_WIN = os.name == "nt"
 
@@ -207,13 +216,48 @@ def desktop_smoke(program: Path, require_window: bool) -> None:
     )
 
 
-def make_dmg(app: Path) -> Path:
-    say("Signing (ad hoc) and making the disk image…")
-    # Apple silicon refuses to run unsigned code; an ad-hoc signature is enough to
-    # start (users still confirm the first launch, as for any app from outside the
-    # App Store that isn't notarized).
-    run("codesign", "--force", "--deep", "--sign", "-", app)
+def is_macho(path: Path) -> bool:
+    with path.open("rb") as f:
+        return f.read(4) in MACHO_MAGIC
+
+
+def sign_app(app: Path) -> None:
+    if not SIGN_IDENTITY:
+        say("Signing (ad hoc)…")
+        # Apple silicon refuses to run unsigned code; an ad-hoc signature is enough to
+        # start (users still confirm the first launch, as for any app from outside the
+        # App Store that isn't notarized).
+        run("codesign", "--force", "--deep", "--sign", "-", app)
+    else:
+        say(f"Signing with {SIGN_IDENTITY}…")
+        sign = ("codesign", "--force", "--timestamp", "--options", "runtime",
+                "--sign", SIGN_IDENTITY)  # fmt: skip
+        # Inside out, deepest first (Apple deprecates --deep for signing): every
+        # nested .so/.dylib needs the hardened runtime and a timestamp to notarize.
+        nested = [p for p in app.rglob("*") if p.is_file() and not p.is_symlink() and is_macho(p)]
+        for path in sorted(nested, key=lambda p: len(p.parts), reverse=True):
+            run(*sign, path)
+        run(*sign, "--entitlements", ENTITLEMENTS, app)
     run("codesign", "--verify", "--deep", "--strict", app)
+
+
+def notarize(dmg: Path) -> None:
+    say("Signing the disk image…")
+    run("codesign", "--force", "--timestamp", "--sign", SIGN_IDENTITY, dmg)
+    if not NOTARY_PROFILE:
+        warn("OT_NOTARY_PROFILE isn't set: the .dmg is signed but not notarized.")
+        return
+    say("Notarizing (usually a few minutes)…")
+    run("xcrun", "notarytool", "submit", dmg, "--keychain-profile", NOTARY_PROFILE, "--wait")
+    # ponytail: only the .dmg gets the ticket; an app copied out of it is checked online
+    # on first launch. Staple the .app too (before making the .dmg) if offline installs matter.
+    run("xcrun", "stapler", "staple", dmg)
+    run("xcrun", "stapler", "validate", dmg)
+
+
+def make_dmg(app: Path) -> Path:
+    sign_app(app)
+    say("Making the disk image…")
     staging = ROOT / "build" / "dmg"
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
@@ -231,6 +275,8 @@ def make_dmg(app: Path) -> Path:
             say("hdiutil failed; retrying…")
             time.sleep(5 * attempt)
     shutil.rmtree(staging, ignore_errors=True)
+    if SIGN_IDENTITY:
+        notarize(dmg)
     return dmg
 
 
