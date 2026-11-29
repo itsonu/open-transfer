@@ -37,7 +37,7 @@ def test_a_fast_send_is_plain_labelled_and_needs_a_yes(make_node: NodeFactory, t
     assert offer["fast"] is True
     assert offer["encrypted"] is False
     assert offer["security"] == "plain"
-    assert target_states(alice, job) == {"Bravo": "waiting"}
+    wait_for(lambda: target_states(alice, job) == {"Bravo": "waiting"})
     assert bob("POST", f"/api/incoming/{offer['id']}/accept")[0] == 200
 
     wait_for(lambda: target_states(alice, job) == {"Bravo": "accepted"})
@@ -56,7 +56,8 @@ def test_a_fast_offer_is_not_accepted_by_itself_even_with_auto_accept(
     alice, bob = owner(a), owner(b)
     job = send_fast(alice, [b.mesh.id], "film.bin", b"x" * 1000)
     incoming(bob)  # pending
-    time.sleep(0.5)
+    wait_for(lambda: target_states(alice, job) == {"Bravo": "waiting"})
+    time.sleep(0.5)  # and it stays that way: nobody said yes
     assert target_states(alice, job) == {"Bravo": "waiting"}
     assert not (Path(b.config.storage_dir) / "film.bin").exists()
 
