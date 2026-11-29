@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-11-29
+
 ### Added
 - **Fast mode: send without encryption, for one send.** On a very fast link you trust (2.5/10 Gb Ethernet, Thunderbolt), tick **Fast: send without encryption** in the send bar. The files travel as plain bytes in bigger pieces, which measured about 1.5–2× faster than encrypted on one computer (Wi-Fi and gigabit Ethernet are slower than encryption, so nothing changes there). It is off by default and resets after each send. The other device is always asked: a fast offer is never accepted by itself, not even from a paired device, and its Accept dialog warns that anyone on the network could read it. Accepting overrides “Encrypted transfers only” for that one transfer. The transfer card says “not encrypted”.
 
@@ -278,7 +280,8 @@ The project is now **Open Transfer**: a rewrite of the original Flask "File Tran
 ### Removed
 - Unrelated packet-sniffing and network-scanning scripts (`get.py`, `get2.py`, `scan.py`), the duplicate `backup.py`, the unused Tkinter import and IDE settings.
 
-[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/itsonu/open-transfer/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/itsonu/open-transfer/compare/v3.3.0...v4.0.0
 [3.3.0]: https://github.com/itsonu/open-transfer/compare/v3.2.5...v3.3.0
 [3.2.5]: https://github.com/itsonu/open-transfer/compare/v3.2.4...v3.2.5
