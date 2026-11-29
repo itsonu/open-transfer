@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-11-29
+
 ### Added
 - **A big upload cut off by a reload, a crash or a closed browser carries on where it stopped.** The page now remembers each big upload (files over about 4 MB) for a day, so choosing the same file again sends only the pieces the device doesn't have yet; the bar starts where it left off. Before, the upload's id was lost with the page and the whole file went again. A browser can't reopen a file by itself, so you still choose the file again. Dismissing or cancelling the upload makes choosing it again a fresh start. Checked in Chromium by cutting the connection after two of six pieces, reloading and choosing the file again: only the four missing pieces were sent and the file arrived whole. Not checked with a real 35 GB file, on a phone, or in a browser with site storage turned off (there it starts over, as before). Sends to another device from the Nearby sheet still start over after a reload.
 - **Watch in the browser: a video on this device plays in another device's browser without being sent first.** In a video's ⋯ menu, choose **Share to watch**. Browsers that open this device's address, with the PIN if one is set, see it in their list and can play and seek it. They read only the parts they need, with Range requests. Nothing else in the folder is visible to them, and **Stop sharing to watch** removes the video from their list. Sharing ends when the app quits. MKV plays in Chrome and Edge when its formats are common ones (H.264, AAC). A browser that can't play a video, such as Safari with MKV, now says so and offers **Save** instead of showing a broken player. This applies to every preview. Checked with Google Chrome 157 on the same Mac, opened at its LAN address so it counts as a visitor: a 34 GB MKV and an MP4 both played and seeked. Reads went past 34 GB, every one answered 206, and the app still answered at once after 20 rapid seeks. Not yet checked from a second device over Wi‑Fi, or in Safari: the can't-play message was checked in Chromium with a broken MKV. Videos outside the app's folder can't be shared yet; move them into the folder first, which is instant on the same disk.
@@ -273,7 +275,8 @@ The project is now **Open Transfer**: a rewrite of the original Flask "File Tran
 ### Removed
 - Unrelated packet-sniffing and network-scanning scripts (`get.py`, `get2.py`, `scan.py`), the duplicate `backup.py`, the unused Tkinter import and IDE settings.
 
-[Unreleased]: https://github.com/itsonu/open-transfer/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/itsonu/open-transfer/compare/v3.3.0...v4.0.0
 [3.3.0]: https://github.com/itsonu/open-transfer/compare/v3.2.5...v3.3.0
 [3.2.5]: https://github.com/itsonu/open-transfer/compare/v3.2.4...v3.2.5
 [3.2.4]: https://github.com/itsonu/open-transfer/compare/v3.2.3...v3.2.4
