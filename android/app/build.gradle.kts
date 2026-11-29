@@ -27,8 +27,8 @@ android {
         applicationId = "io.github.itsonu.opentransfer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 330
-        versionName = "3.3.0"
+        versionCode = 400
+        versionName = "4.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -86,6 +86,7 @@ chaquopy {
             install("flask>=3.0,<4")
             install("cheroot>=10.0")
             install("segno>=1.6")
+            install("cryptography>=42")
         }
     }
     sourceSets {
