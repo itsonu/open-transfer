@@ -459,6 +459,26 @@ costs little, not what a phone does.
   unmeasured until a device run. Latency is a few ms either way: a 1 KiB file
   is one record.
 
+## Fast mode (one send without encryption)
+
+For a very fast link you trust (2.5 or 10 Gb Ethernet, Thunderbolt), the send bar has
+**Fast: send without encryption**. It is off by default, shows only when an app (not a
+browser) is chosen, and applies to that one send. Wi-Fi and gigabit Ethernet are slower
+than encrypted transfers, so it changes nothing there.
+
+* **The sender** skips the handshake and sends the files as plain bytes, in 1 MiB pieces.
+  The offer carries `"fast": true`; a request that also has an `enc` block is treated as
+  encrypted. Checksums are still verified. Only the device's own owner can ask for it.
+* **The receiver always decides.** A fast offer is never accepted by itself, not for a
+  paired device and not with auto-accept. The Accept dialog says it is not encrypted, and
+  accepting overrides *Encrypted transfers only* for that one transfer. `paired_only` still
+  applies.
+* **Labelled.** The transfer card says “not encrypted”, with a hint that Fast was chosen.
+  A retry sends encrypted again.
+* **Measured** (`scripts/bench_encryption.py --one fast`, both apps on one computer):
+  plain throughput is about 1.5–2× encrypted; the 1 MiB pieces added roughly 15–45% on
+  top, and the runs were noisy.
+
 ## Older versions
 
 “Old” below means a released version before this one (no encryption at all,

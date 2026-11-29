@@ -198,6 +198,7 @@ def register(
             enc_base=base,
             enc_auth=bool(salt) and verified,
             retry=data.get("retry") is True,
+            fast=data.get("fast") is True,
         )
         return jsonify(
             {
@@ -712,7 +713,12 @@ def register(
         targets = data.get("to")
         if not isinstance(targets, list):
             raise MeshError(400, "no_targets", "Choose at least one device.")
-        job = mesh.create_job(current, targets, data.get("files"))  # type: ignore[arg-type]
+        job = mesh.create_job(
+            current,
+            targets,
+            data.get("files"),  # type: ignore[arg-type]
+            fast=current.is_owner and data.get("fast") is True,  # only this device's own owner
+        )
         return jsonify({"job": mesh._job_view(job)}), 201
 
     @app.put("/api/send/<job_id>/files/<int:index>")

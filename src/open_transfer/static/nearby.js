@@ -757,6 +757,9 @@ function renderSendBar() {
   $("#send-bar-to").textContent = names.length
     ? `To ${names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : names.join(", ")}`
     : "Tap the devices to send to";
+  const apps = ids.filter((id) => mesh.data.devices.find((d) => d.id === id)?.kind === "app");
+  $("#send-fast-row").hidden = !apps.length; // browsers never take it: only apps can send plain
+  if (!apps.length) $("#send-fast").checked = false;
   const go = $("#send-go");
   go.disabled = !files.length || !ids.length;
   go.querySelector("span").textContent = ids.length > 1 ? `Send to ${ids.length}` : "Send";
@@ -824,7 +827,7 @@ function activeSends() {
 function pumpQueue() {
   while (mesh.queue.length && activeSends() < MAX_ACTIVE_SENDS) {
     const next = mesh.queue.shift();
-    startSend(next.ids, next.files, { queued: true });
+    startSend(next.ids, next.files, { queued: true, fast: next.fast });
   }
   renderJobs();
 }
@@ -844,9 +847,10 @@ function removeQueued(qid) {
   renderJobs();
 }
 
-async function startSend(ids, files, { queued = false } = {}) {
+async function startSend(ids, files, { queued = false, fast = $("#send-fast").checked && !$("#send-fast-row").hidden } = {}) {
   if (!queued && (mesh.queue.length || activeSends() >= MAX_ACTIVE_SENDS)) {
-    mesh.queue.push({ qid: ++queueSeq, ids, files });
+    mesh.queue.push({ qid: ++queueSeq, ids, files, fast });
+    $("#send-fast").checked = false;
     mesh.staged = [];
     mesh.selected.clear();
     renderDevices();
@@ -860,7 +864,7 @@ async function startSend(ids, files, { queued = false } = {}) {
   try {
     ({ data } = await api("/api/send", {
       method: "POST",
-      json: { to: ids, files: files.map((f) => ({ name: f.name || "Untitled", size: f.size, mime: f.type || "application/octet-stream" })) },
+      json: { to: ids, files: files.map((f) => ({ name: f.name || "Untitled", size: f.size, mime: f.type || "application/octet-stream" })), ...(fast && { fast }) },
     }));
   } catch (err) {
     toast(err.message, { tone: "error", icon: "alert" });
@@ -880,6 +884,7 @@ async function startSend(ids, files, { queued = false } = {}) {
   }
   mesh.staged = [];
   mesh.selected.clear();
+  $("#send-fast").checked = false; // fast is for one send
   mesh.data.outgoing.push(data.job);
   renderDevices();
   renderSendBar();
@@ -1318,6 +1323,7 @@ const SECURITY_HINT = {
   transport: "Encrypted on each hop (HTTPS, or WebRTC between browsers). The app in between can read it, and a browser trusts its app only as far as the certificate it accepted.",
   plain: "Not encrypted: someone on the same network could read it. Pair the apps, update older ones, or start the app with --https for browsers.",
 };
+const FAST_HINT = "Sent without encryption, because you chose Fast: someone on the same network could read it.";
 
 function pathLabel(path, target) {
   if (path === "via") return `Via ${target.via_name || "its app"}`;
@@ -1436,7 +1442,7 @@ function renderJobs() {
             h("span", { class: "job-target-name" }, t.name),
             h(
               "span",
-              { class: "job-target-path", title: [PATH_HINT[path], SECURITY_HINT[original.security]].filter(Boolean).join(". ") },
+              { class: "job-target-path", title: [PATH_HINT[path], view.fast && original.security === "plain" ? FAST_HINT : SECURITY_HINT[original.security]].filter(Boolean).join(". ") },
               // Declined, or failed before a byte went out: nothing crossed the network to label.
               FINAL.has(original.state) && original.state !== "done" && !original.sent ? "" : pathLabel(path, original) + (SECURITY_LABEL[original.security] || ""),
             ),
@@ -1607,6 +1613,7 @@ function fillPrompt(s) {
   const host = mesh.data.host;
   const via = from.via_name && from.via_name !== host.name ? ` · via ${from.via_name}` : "";
   const seal = SECURITY_LABEL[s.security] || "";
+  $("#incoming-fast").hidden = !s.fast;
   $("#incoming-sub").textContent = `${formatBytes(s.total)}${via}${s.paired ? " · paired" : ""}${seal}`;
   const shown = s.files.slice(0, 5);
   $("#incoming-files").replaceChildren(

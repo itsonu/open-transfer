@@ -3878,3 +3878,27 @@ kbd {
 .more-options[open] > summary::after {
   content: " ▾";
 }
+
+/* Fast mode: a send without encryption is a choice made for one send, and a warning where it lands. */
+.send-fast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.incoming-fast {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
+  color: var(--text);
+  font-size: 14px;
+}
+
+@media (pointer: coarse) {
+  .send-fast {
+    min-height: 44px;
+  }
+}

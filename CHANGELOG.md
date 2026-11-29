@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- **Fast mode: send without encryption, for one send.** On a very fast link you trust (2.5/10 Gb Ethernet, Thunderbolt), tick **Fast: send without encryption** in the send bar. The files travel as plain bytes in bigger pieces, which measured about 1.5–2× faster than encrypted on one computer (Wi-Fi and gigabit Ethernet are slower than encryption, so nothing changes there). It is off by default and resets after each send. The other device is always asked: a fast offer is never accepted by itself, not even from a paired device, and its Accept dialog warns that anyone on the network could read it. Accepting overrides “Encrypted transfers only” for that one transfer. The transfer card says “not encrypted”.
+
 ## [4.0.0] — 2026-11-29
 
 ### Added
