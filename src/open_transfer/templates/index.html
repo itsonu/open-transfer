@@ -376,6 +376,9 @@
       <div class="send-bar-info">
         <span class="send-bar-files" id="send-bar-files"></span>
         <span class="send-bar-to" id="send-bar-to"></span>
+        <label class="send-fast" id="send-fast-row" hidden title="Skips the encryption: faster on a very fast link (2.5/10 Gb Ethernet, Thunderbolt). The other device is asked first.">
+          <input type="checkbox" id="send-fast"> Fast: send without encryption
+        </label>
       </div>
       <div class="send-bar-actions">
         <button class="btn btn-plain btn-small" id="send-preview" type="button" hidden>Preview</button>
@@ -486,6 +489,7 @@
     <div class="incoming-avatar" id="incoming-avatar" aria-hidden="true"></div>
     <h2 id="incoming-title" tabindex="-1" autofocus>Someone wants to send you files</h2>
     <p class="muted" id="incoming-sub"></p>
+    <p class="incoming-fast" id="incoming-fast" role="alert" hidden>Sent without encryption (fast mode): anyone on this network could read it. Accept only if you trust this network.</p>
     <ul class="incoming-files" id="incoming-files"></ul>
     <fieldset class="incoming-dupes" id="incoming-dupes" hidden>
       <legend id="incoming-dupes-text"></legend>

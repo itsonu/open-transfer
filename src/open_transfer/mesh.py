@@ -107,6 +107,9 @@ PAIR_WINDOW = 30.0  # a code works this long after the Add device page last rene
 STALL_TIMEOUT = 60.0  # a receiver that takes no data for this long is dropped
 RECEIVE_IDLE = 600.0  # an incoming transfer with no new bytes for this long has stalled
 CHUNK = 256 * 1024
+FAST_CHUNK = (
+    1024 * 1024
+)  # a fast send moves bigger pieces: 15-45% quicker, noisy (scripts/bench_encryption.py)
 MAX_FILES = 1000
 MAX_VISITORS = 500
 MAX_INCOMING = 200
@@ -244,6 +247,7 @@ class IncomingSession:
     recorded: bool = False  # written to history
     on_duplicate: str = "rename"  # files already here: "rename" (keep both), "skip" or "replace"
     retry: bool = False  # asked again after a failure: what already arrived is skipped
+    fast: bool = False  # unencrypted on purpose: only a person's yes lets it in
     enc_salt: bytes = field(default=b"", repr=False)  # ot-file/2: only encrypted bytes accepted
     enc_base: bytes = field(default=b"", repr=False)  # the session key (dropped when it's over)
     signals_out: int = 0  # WebRTC messages sent and the last one taken (counts against replays)
@@ -311,6 +315,7 @@ class Job:
     active: float = 0.0  # when the last byte went out (its window may have closed since)
     recorded: bool = False  # written to history
     retry: bool = False  # a Retry: receivers skip the files they already have
+    fast: bool = False  # sent without encryption, for a link the sender trusts: receivers ask first
 
 
 # ====================================================================== mesh
@@ -1471,6 +1476,7 @@ class Mesh:
         enc_base: bytes = b"",
         enc_auth: bool = False,
         retry: bool = False,
+        fast: bool = False,
     ) -> IncomingSession:
         """Someone wants to send ``files`` to ``target`` (our owner or a visitor)."""
         clean = _clean_files(files)
@@ -1484,7 +1490,7 @@ class Mesh:
             raise MeshError(
                 403, "paired_only", f"{self.identity.name} only accepts files from paired devices."
             )
-        if self.config.encrypted_only and not local and not enc_salt:
+        if self.config.encrypted_only and not local and not enc_salt and not fast:
             raise MeshError(
                 403,
                 "encrypted_only",
@@ -1506,6 +1512,7 @@ class Mesh:
             enc_base=enc_base,
             enc_auth=enc_auth,
             retry=retry,
+            fast=fast and not enc_salt,
         )
         store = self.storage if owner_target else self.inbox(target)
         for f in session.files:
@@ -1516,7 +1523,7 @@ class Mesh:
         problem = self._space_problem(session)
         if problem:
             session.state, session.reason, session.finished = DECLINED, problem, time.monotonic()
-        elif owner_target and (self.config.auto_accept or paired):
+        elif owner_target and not session.fast and (self.config.auto_accept or paired):
             # Keep both, as when asked; but a retry mustn't save what arrived the first time again.
             self._accept(session, "skip" if retry else "rename")
         with self._lock:
@@ -1841,6 +1848,7 @@ class Mesh:
         files: list[dict[str, Any]],
         *,
         retry: bool = False,
+        fast: bool = False,
     ) -> Job:
         clean = _clean_files(files)
         targets = list(dict.fromkeys(t for t in targets if isinstance(t, str)))
@@ -1859,6 +1867,7 @@ class Mesh:
             files=[{"name": f.name, "size": f.size, "mime": f.mime} for f in clean],
             deliveries=deliveries,
             retry=retry,
+            fast=fast,
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -1947,8 +1956,12 @@ class Mesh:
         trusted = self.trust.get(peer.id)
         # Every app that encrypts advertises its per-run key: a handshake to it, keyed by
         # the pair key too when paired (authenticated), or a one-off (not verified).
-        salt = bytes.fromhex(filecrypt.new_salt()) if peer.kx else b""
-        if self.config.encrypted_only and not salt:
+        # A fast send (the sender's choice, for this one send) skips it; the receiver must say yes.
+        fast = job.fast and delivery.target.get("kind") == "app"
+        salt = bytes.fromhex(filecrypt.new_salt()) if peer.kx and not fast else b""
+        if fast:
+            body["fast"] = True
+        elif self.config.encrypted_only and not salt:
             delivery.state, delivery.reason = FAILED, _cant_encrypt(peer.name)
             return
         handshake = None
@@ -2000,8 +2013,12 @@ class Mesh:
                 delivery.encrypted, delivery.enc_auth = True, trusted is not None
         del handshake  # our ephemeral key goes with it
         # It speaks ot-file/2 yet this answer says not: someone in between. Never fall back.
-        downgraded = bool(((trusted and trusted.enc) or salt) and not delivery.encrypted)
-        refused = self.config.encrypted_only and not delivery.encrypted  # an older paired app
+        downgraded = (
+            bool(((trusted and trusted.enc) or salt) and not delivery.encrypted) and not fast
+        )
+        refused = (
+            self.config.encrypted_only and not delivery.encrypted and not fast
+        )  # an older paired app
         if downgraded or refused or job.canceled or delivery.canceled:
             # Canceled while the offer was on its way: withdraw it now we know its id.
             if downgraded:
@@ -2112,9 +2129,10 @@ class Mesh:
             sink.start()
         received = 0
         hasher = hashlib.sha256()
+        piece = FAST_CHUNK if job.fast else CHUNK
         try:
             while True:
-                chunk = stream.read(CHUNK)
+                chunk = stream.read(piece)
                 if not chunk:
                     break
                 received += len(chunk)
@@ -3412,6 +3430,7 @@ class Mesh:
             "state": s.state,
             "reason": s.reason,
             "retry": s.retry,
+            "fast": s.fast,
             "total": s.total,
             "received": sum(got),
             "files": [
@@ -3467,6 +3486,7 @@ class Mesh:
             "targets": targets,
             "canceled": job.canceled,
             "finished": bool(job.finished),
+            "fast": job.fast,
         }
 
     def state_for(self, viewer: Viewer) -> dict[str, Any]:
@@ -3784,7 +3804,10 @@ class _Sink:
             )
             length = filecrypt.sealed_size(self.size)
         conn = http.client.HTTPConnection(
-            peer.host, peer.port, timeout=STALL_TIMEOUT, blocksize=CHUNK
+            peer.host,
+            peer.port,
+            timeout=STALL_TIMEOUT,
+            blocksize=FAST_CHUNK if self.job.fast else CHUNK,
         )
         try:
             conn.request(

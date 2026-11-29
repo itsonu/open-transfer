@@ -5,7 +5,7 @@
 
 Two apps run in one process on 127.0.0.1, so the network is never the limit:
 what's measured is the apps' own cost. "plain" is an app sending to an older
-one (no encryption), "one-off" to an unpaired app (one-off key), "encrypted"
+one (no encryption), "fast" a send with Fast turned on (no encryption, the receiver asked), "one-off" to an unpaired app (one-off key), "encrypted"
 to a paired one. Each run is its own process (clean peak memory).
 Latency is the median time to send a 1 KiB file once it's accepted; "offer" the
 median time from sending to accepted (one offer and answer, with the handshake when
@@ -128,6 +128,13 @@ def one(mode: str, mb: int, streams: int) -> dict[str, Any]:
                 call(pa, "POST", "/api/devices", {"address": f"127.0.0.1:{pb}"})
 
             offers: list[float] = []
+            extra = {"fast": True} if mode == "fast" else {}  # "fast": no encryption, if asked
+
+            def let_in() -> bool:  # a fast offer waits for a person's yes
+                for item in call(pb, "GET", "/api/state")["incoming"]:
+                    if item["state"] == "pending":
+                        call(pb, "POST", f"/api/incoming/{item['id']}/accept")
+                return True
 
             def small() -> float:
                 offered = time.perf_counter()
@@ -135,9 +142,9 @@ def one(mode: str, mb: int, streams: int) -> dict[str, Any]:
                     pa,
                     "POST",
                     "/api/send",
-                    {"to": [b.mesh.id], "files": [{"name": "s", "size": 1024}]},
+                    {"to": [b.mesh.id], "files": [{"name": "s", "size": 1024}], **extra},
                 )["job"]["id"]
-                wait(lambda: any(
+                wait(lambda: let_in() and any(
                     t["state"] == "accepted" for j in call(pa, "GET", "/api/state")["outgoing"]
                     if j["id"] == job for t in j["targets"]
                 ))  # fmt: skip
@@ -153,12 +160,13 @@ def one(mode: str, mb: int, streams: int) -> dict[str, Any]:
                     pa,
                     "POST",
                     "/api/send",
-                    {"to": [b.mesh.id], "files": [{"name": f"f{i}", "size": size}]},
+                    {"to": [b.mesh.id], "files": [{"name": f"f{i}", "size": size}], **extra},
                 )["job"]["id"]
                 for i in range(streams)
             ]
 
             def accepted() -> bool:
+                let_in()
                 state = call(pa, "GET", "/api/state")
                 return all(
                     t["state"] == "accepted"
@@ -185,7 +193,7 @@ def one(mode: str, mb: int, streams: int) -> dict[str, Any]:
                 raise SystemExit(f"a transfer failed: {results}")
             state = call(pa, "GET", "/api/state")
             encrypted = {t["encrypted"] for j in state["outgoing"] for t in j["targets"]}
-            if encrypted != {mode != "plain"}:
+            if encrypted != {mode not in ("plain", "fast")}:
                 raise SystemExit(f"expected {mode}, got encrypted={encrypted}")
             return {
                 "mode": mode,
@@ -235,7 +243,7 @@ def handshake_ms(runs: int = 200) -> float:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mb", type=int, default=256)
-    parser.add_argument("--one", choices=["plain", "one-off", "encrypted"])
+    parser.add_argument("--one", choices=["plain", "fast", "one-off", "encrypted"])
     parser.add_argument("--streams", type=int, default=1)
     args = parser.parse_args()
     if args.one:
@@ -243,7 +251,7 @@ def main() -> None:
         return
     rows = []
     for streams in (1, 4):
-        for mode in ("plain", "one-off", "encrypted"):
+        for mode in ("plain", "fast", "one-off", "encrypted"):
             out = subprocess.run(  # noqa: S603 - this script, by its own path
                 [sys.executable, __file__, "--one", mode, "--mb", str(args.mb), "--streams", str(streams)],
                 capture_output=True, text=True, check=False,
