@@ -54,9 +54,11 @@ def test_visitors_stream_only_what_the_owner_shares(make_app: AppFactory) -> Non
     # Nothing else: not the folder, not a guessed id.
     assert visitor.get("/files/private.mp4").status_code == 403
     assert visitor.get("/api/watch/not-a-share").status_code == 404
-    assert visitor.delete(f"/api/watch/{token}").status_code == 403
+    refused = visitor.delete(f"/api/watch/{token}")
+    assert refused.status_code == 403
 
-    assert owner.delete(f"/api/watch/{token}").status_code == 200
+    stopped = owner.delete(f"/api/watch/{token}")
+    assert stopped.status_code == 200
     assert visitor.get(listed["url"]).status_code == 404
     assert visitor.get("/api/watch").json == {"files": []}
 
@@ -136,7 +138,8 @@ def test_a_video_from_anywhere_waits_unshared_until_the_owner_shares_it(
     assert owner.post("/api/watch/pick").json == {"canceled": True}
     assert owner.post("/api/watch/pick").status_code == 400  # a text file
 
-    assert owner.delete(f"/api/watch/{token}").status_code == 200
+    stopped = owner.delete(f"/api/watch/{token}")
+    assert stopped.status_code == 200
     assert visitor.get(f"/api/watch/{token}").status_code == 404
 
     # A video that went away is no longer offered.
