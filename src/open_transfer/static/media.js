@@ -52,8 +52,13 @@ export async function makeThumb(source) {
   }
 }
 
-/** A video's first frame as its thumbnail (only the metadata is fetched). */
-export function videoThumb(url) {
+/**
+ * A video's first frame as its thumbnail (only the metadata is fetched), or nothing when
+ * this browser says it can't play ``file``: Safari's engine then reads the whole file into
+ * memory (a 35 GB .mkv ended the page's process, and the page loaded again, twice a minute).
+ */
+export function videoThumb(url, file) {
+  if (!document.createElement("video").canPlayType(file.mime || file.type || "")) return null;
   const video = h("video", { src: `${url}#t=0.1`, preload: "metadata", muted: true, playsinline: true, tabindex: "-1", "aria-hidden": "true" });
   video.muted = true;
   video.addEventListener("loadeddata", () => video.classList.add("is-loaded"), { once: true });

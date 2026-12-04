@@ -808,7 +808,7 @@ function renderStagedThumbs(files) {
   const sig = media.map((f) => `${f.name}:${f.size}`).join("|");
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
-  box.replaceChildren(...media.map((file) => (isVideo(file) ? h("span", { class: "staged-video" }, file.url ? icon("video") : videoThumb(stagedUrl(file))) : h("img", { src: stagedUrl(file), alt: "" }))));
+  box.replaceChildren(...media.map((file) => (isVideo(file) ? h("span", { class: "staged-video" }, file.url ? icon("video") : videoThumb(stagedUrl(file), file)) : h("img", { src: stagedUrl(file), alt: "" }))));
 }
 
 async function sendStaged() {
