@@ -140,6 +140,18 @@ def test_videos_get_a_frame_thumbnail(mac: Server, page) -> None:  # type: ignor
     expect(video).to_have_attribute("preload", "metadata")
 
 
+def test_a_video_this_browser_cannot_play_gets_no_frame_thumbnail(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
+    """Safari's engine reads a whole .mkv into memory for that one frame: with a 35 GB film
+    the Mac app's page was ended at 16 GB and loaded again, every half minute. Chromium
+    says no to .mov instead, so that is what stands in here."""
+    (mac.root / "holiday.mov").write_bytes(b"\x00\x00\x00\x14ftypqt  " + b"\x00" * 64)
+    page.goto(mac.url)
+    row = page.locator(".file-row", has_text="holiday.mov")
+    expect(row).to_be_visible(timeout=10_000)
+    assert page.evaluate("document.createElement('video').canPlayType('video/quicktime')") == ""
+    expect(row.locator(".thumb video")).to_have_count(0)
+
+
 def test_staged_and_sent_images_show_thumbnails(
     devices: list[Server], page, second_page, tmp_path: Path
 ) -> None:  # type: ignore[no-untyped-def]

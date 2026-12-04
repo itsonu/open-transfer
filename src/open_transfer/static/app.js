@@ -313,7 +313,7 @@ function renderWatch() {
 
 function watchRow(file) {
   const link = new URL(file.url, state.info.share_url || location.origin).href;
-  const thumb = h("span", { class: "thumb thumb-link", "aria-hidden": "true" }, icon("video"), videoThumb(file.url));
+  const thumb = h("span", { class: "thumb thumb-link", "aria-hidden": "true" }, icon("video"), videoThumb(file.url, file));
   thumb.style.setProperty("--kind", "var(--k-video)");
   thumb.addEventListener("click", () => openPreview([file], 0, { urlFor: (f) => f.url }));
   const button = (label, iconName, onclick, extra = "") =>
@@ -393,7 +393,7 @@ function buildFileRow(file) {
     img.addEventListener("error", () => img.remove(), { once: true });
     thumb.append(img);
   } else if (isVideo(file)) {
-    thumb.append(videoThumb(urlFor(file, true)));
+    thumb.append(videoThumb(urlFor(file, true), file) ?? "");
   }
   if (previewable) thumb.addEventListener("click", () => showPreview(file, row.querySelector(".row-more")));
   const sub = h("span", { class: "row-sub" });

@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+- **The Mac app's window kept loading itself again when the folder held a big `.mkv`.** The file list made a small video player for every video, to show its first frame. The Mac's web view can't play `.mkv` and read the whole file into memory instead: with a 35 GB film it passed 16 GB in half a minute, macOS ended the page and loaded it again, over and over. A video now gets a frame thumbnail only when the browser says it can play that kind of file; the others show the video icon. The same goes for the *Watch on another device* card and the send bar. (In Chrome this means `.mov` files show the icon.)
+
 ## [4.1.0] — 2026-11-29
 
 ### Added
