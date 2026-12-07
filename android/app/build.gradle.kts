@@ -27,8 +27,8 @@ android {
         applicationId = "io.github.itsonu.opentransfer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 410
-        versionName = "4.1.0"
+        versionCode = 411
+        versionName = "4.1.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
