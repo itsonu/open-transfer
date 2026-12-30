@@ -4,8 +4,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [4.1.2] — 2026-12-30
+
 ### Added
-- **Privacy policy** on the website (`privacy.html`), linked from the footer. Google Play requires one.
+- **Privacy policy** on the website (`privacy.html`), linked from the footer of the website and of the app. Google Play requires both.
+- **Terms of use** on the website (`terms.html`), linked in the same places.
 
 ### Changed
 - **Android: built with Python 3.13.** Its cryptography library is aligned for 16 KB memory pages, so newer phones no longer need compatibility mode, and Google Play accepts the app. Building now needs Python 3.13 on the build machine.
@@ -292,7 +295,8 @@ The project is now **Open Transfer**: a rewrite of the original Flask "File Tran
 ### Removed
 - Unrelated packet-sniffing and network-scanning scripts (`get.py`, `get2.py`, `scan.py`), the duplicate `backup.py`, the unused Tkinter import and IDE settings.
 
-[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.1.1...HEAD
+[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.1.2...HEAD
+[4.1.2]: https://github.com/itsonu/open-transfer/compare/v4.1.1...v4.1.2
 [4.1.1]: https://github.com/itsonu/open-transfer/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/itsonu/open-transfer/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/itsonu/open-transfer/compare/v3.3.0...v4.0.0
