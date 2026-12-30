@@ -320,6 +320,7 @@ main {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  align-items: center;
   gap: 6px;
   padding: 20px var(--gutter) max(24px, env(safe-area-inset-bottom));
   color: var(--text-3);
