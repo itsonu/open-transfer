@@ -4,6 +4,13 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- **Privacy policy** on the website (`privacy.html`), linked from the footer. Google Play requires one.
+
+### Changed
+- **Android: built with Python 3.13.** Its cryptography library is aligned for 16 KB memory pages, so newer phones no longer need compatibility mode, and Google Play accepts the app. Building now needs Python 3.13 on the build machine.
+- **Android: the app no longer declares the `dataSync` foreground service type**, which it had stopped using.
+
 ## [4.1.1] — 2026-12-07
 
 ### Fixed
