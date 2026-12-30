@@ -11,7 +11,6 @@
 
     <!-- The service that keeps this device visible while the app is in the background. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Being reachable by your other devices over the network is a "connected device"
          service: unlike dataSync, Android 15 doesn't cap it at 6 hours a day, so clips
          keep arriving. (CHANGE_WIFI_MULTICAST_STATE above is its prerequisite.) -->
@@ -27,10 +26,10 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
-    <!-- pageSizeCompat: Chaquopy's only cryptography build (42.0.8) has a 4 KB-aligned
-         _rust.so, which phones with 16 KB pages refuse to load, so the app couldn't start.
-         Android 16+ then loads it in compatibility mode. Drop this once that library is
-         16 KB-aligned. -->
+    <!-- pageSizeCompat: only for builds with -PopenTransfer.python=3.12 or older, whose
+         cryptography _rust.so is 4 KB-aligned: phones with 16 KB pages refuse to load it
+         unless Android 16+ runs the app in compatibility mode. The default (3.13) build's
+         libraries are all 16 KB-aligned, as Google Play requires. -->
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -92,7 +91,7 @@
         <service
             android:name=".TransferService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|dataSync" />
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Send clipboard / shared / selected text to your other devices. -->
         <activity

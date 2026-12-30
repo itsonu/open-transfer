@@ -6,9 +6,10 @@ plugins {
     id("com.chaquo.python")
 }
 
-// Python 3.12 (the default) only exists for 64-bit ABIs in Chaquopy. Building with
+// Python 3.13 (the default) only exists for 64-bit ABIs in Chaquopy, and is the first
+// whose cryptography build works on 16 KB memory pages (Google Play). Building with
 // `-PopenTransfer.python=3.11` adds 32-bit ARM (armeabi-v7a) for old phones.
-val pythonVersion = (findProperty("openTransfer.python") as String?) ?: "3.12"
+val pythonVersion = (findProperty("openTransfer.python") as String?) ?: "3.13"
 
 // Release signing comes from the environment (CI secrets). Without it, release builds
 // are signed with the debug key so the APK can still be installed.
@@ -79,7 +80,7 @@ kotlin {
 chaquopy {
     defaultConfig {
         version = pythonVersion
-        // Chaquopy finds `python3.12` on the PATH; override if needed.
+        // Chaquopy finds `python3.13` on the PATH; override if needed.
         System.getenv("CHAQUOPY_BUILD_PYTHON")?.takeIf { it.isNotBlank() }?.let { buildPython(it) }
         pip {
             // Keep in sync with `dependencies` in the repository's pyproject.toml.
