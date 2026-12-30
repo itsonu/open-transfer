@@ -1,4 +1,4 @@
 """Open Transfer — AirDrop-style file sharing for every device on your network."""
 
-__version__ = "4.1.1"
+__version__ = "4.1.2"
 __all__ = ["__version__"]
