@@ -12,7 +12,7 @@ import { initNotifications } from "./notify.js";
 import { announceSelf, busy, confirmSensitive, fetchState, forgetDirectFile, initNearby, isDeviceMode, mesh, openAddDevice, stageFiles } from "./nearby.js";
 import { canShareFiles, copyImage, initMedia, isImage, isVideo, openMenu, openPreview, openSheet, previewKind, shareFile, videoThumb } from "./media.js";
 import { initWatch, isShared, refreshWatch, renderWatch, toggleWatch } from "./watch.js";
-import { collectDropped, zipFiles, zipName } from "./zip.js";
+import { collectDropped, tooBigToZip, zipFiles, zipName, zipParts } from "./zip.js";
 
 const POLL_MS = 1500;
 const POLL_BUSY_MS = 700;
@@ -110,7 +110,7 @@ function applyInfo(info) {
   $("#drop-title-pointer").textContent = deviceMode ? "Choose files" : "Choose files to share";
   $("#drop-title-touch").textContent = deviceMode ? "Choose files" : "Share files";
   $("#send-section").classList.toggle("is-shared", !deviceMode);
-  $("#send-folder").hidden = Boolean(nativeApp()); // ponytail: its file picker can't pick a folder yet
+  $("#send-folder").hidden = Boolean(nativeApp() && !nativeApp().pickFolder); // an older app can't pick one
   const hints = [];
   if (!deviceMode && !info.auth.required) hints.push("Everyone on this network with the link can see shared files.");
   const max = info.limits?.max_upload_size;
@@ -168,6 +168,7 @@ function enterMain() {
     });
     setInterval(updateRelativeTimes, 30_000);
     window.addEventListener("ot-native-share", () => takeShared());
+    window.addEventListener("ot-folder-picked", (event) => takeFolder(event.detail));
     window.addEventListener("ot-media-location", () => showKeepPlace(true));
     $("#keep-place").addEventListener("change", (event) => {
       // On: Android asks (answering with "ot-media-location"). Off: only Android's settings can.
@@ -1201,18 +1202,63 @@ async function takeShared() {
  * A big shared file the app keeps serving: like a File, but ``slice`` reads that range
  * from the app when it's sent (and is async: callers ``await`` it).
  */
-const sharedFile = ({ url, name, mime, size }) => ({
+const sharedFile = ({ url, name, mime, size, modified }) => ({
   url,
   name: String(name || "Shared file"),
   size: Number(size),
   type: mime || "application/octet-stream",
-  lastModified: Date.now(),
+  lastModified: modified || Date.now(),
   async slice(start, end) {
     const last = Math.min(end, this.size) - 1;
     const res = await fetch(url, { cache: "no-store", headers: { Range: `bytes=${start}-${last}` } });
     const blob = res.status === 206 ? await res.blob() : null;
-    if (blob?.size !== last - start + 1) throw new Error(`Couldn’t read ${this.name} any more. Share it again.`);
+    if (blob?.size !== last - start + 1) throw new Error(`Couldn’t read ${this.name} any more. Add it again.`);
     return blob;
+  },
+});
+
+/** A folder chosen in the Android app: its files are served like shared ones, and zipped here. */
+async function takeFolder({ files = [], missed = 0, error }) {
+  const problem = (text) => toast(text, { tone: "error", icon: "alert" });
+  if (error === "too_big" || tooBigToZip(files.map((file) => ({ file })))) {
+    problem("That folder is too big to send in one go. Up to 4 GB and 65,000 files fit.");
+    return;
+  }
+  if (!files.length) {
+    problem(error || missed ? "Couldn’t read that folder." : "There are no files in that folder.");
+    return;
+  }
+  // ponytail: a file whose size the storage app doesn't know (some cloud ones) counts as
+  // unreadable; fetch it whole first if people send those.
+  const items = files.filter((f) => f.size >= 0 && SHARED_URL.test(f.url)).map((f) => ({ path: f.name, file: sharedFile(f) }));
+  let unread = files.length - items.length;
+  toast(`Zipping ${plural(items.length, "file")}…`, { icon: "folder" });
+  const zip = joinedFile(zipName(items), await zipParts(items, null, () => (unread += 1)));
+  if (unread === files.length) {
+    problem("Couldn’t read that folder.");
+    return;
+  }
+  if (unread + missed) problem(`Couldn’t read ${plural(unread + missed, "item")} in that folder. The rest is ready to send.`);
+  // Sent in one request, it has to be a real file.
+  enqueueFiles([shouldChunk(zip.size) ? zip : new File([await zip.slice(0, zip.size)], zip.name, { type: zip.type })]);
+}
+
+/** Blobs and shared files, one after the other, as one ZIP that is read like a shared file. */
+const joinedFile = (name, parts) => ({
+  name,
+  size: parts.reduce((n, part) => n + part.size, 0),
+  type: "application/zip",
+  lastModified: Date.now(),
+  async slice(start, end) {
+    const out = [];
+    let at = 0;
+    for (const part of parts) {
+      const from = Math.max(start - at, 0);
+      const to = Math.min(end - at, part.size);
+      if (from < to) out.push(await part.slice(from, to));
+      at += part.size;
+    }
+    return new Blob(out);
   },
 });
 

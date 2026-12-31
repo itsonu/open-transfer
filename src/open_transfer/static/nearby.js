@@ -2252,7 +2252,10 @@ export function initNearby(context) {
     renderSendBar();
   });
   $("#send-pick").addEventListener("click", () => $("#file-input").click());
-  $("#send-folder")?.addEventListener("click", () => $("#folder-input").click());
+  $("#send-folder")?.addEventListener("click", () => {
+    if (nativeApp()?.pickFolder) nativeApp().pickFolder(); // answers with "ot-folder-picked"
+    else $("#folder-input").click();
+  });
   $("#incoming-accept").addEventListener("click", () => decide(true));
   $("#incoming-decline").addEventListener("click", () => decide(false));
   $("#incoming-dialog").addEventListener("cancel", (event) => event.preventDefault()); // answer, don't dismiss

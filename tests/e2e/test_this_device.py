@@ -229,7 +229,9 @@ def test_escape_still_clears_a_selection(devices: list[Server], page) -> None:  
     expect(page.locator("#send-for")).to_be_hidden()
 
 
-def test_the_android_app_doesnt_offer_folders_it_cant_pick(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
+def test_an_android_app_without_a_folder_picker_doesnt_offer_folders(
+    devices: list[Server], page
+) -> None:  # type: ignore[no-untyped-def]
     page.add_init_script("window.OpenTransferAndroid = {};")
     page.goto(devices[0].url)
     page.click("#send-more")

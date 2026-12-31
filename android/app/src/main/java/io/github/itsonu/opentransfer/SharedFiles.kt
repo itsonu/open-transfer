@@ -4,6 +4,8 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
@@ -30,6 +32,8 @@ import java.util.Locale
  * even a large video never passes through Python or sits in memory. The page then stages
  * them like files that were picked or dropped: choose a device, send.
  *
+ * A folder chosen under "Folder" ([folder]) is served the same way.
+ *
  * Only the person's own share reaches this: the token is random and the URLs are answered
  * inside this app's WebView, never on the network.
  */
@@ -41,7 +45,10 @@ object SharedFiles {
     /** Text-file shares are copied (see [copyIn]); bigger ones aren't worth holding. */
     private const val MAX_COPY_BYTES = 256L * 1024 * 1024
 
-    class Item(val uri: Uri, val name: String, val mime: String, val size: Long)
+    /** The page packs a folder as one ZIP, whose index stops just above this. */
+    private const val MAX_FOLDER_FILES = 65_000
+
+    class Item(val uri: Uri, val name: String, val mime: String, val size: Long, val modified: Long = 0)
 
     private val lock = Any()
     private var pending: List<Item> = emptyList()
@@ -141,21 +148,71 @@ object SharedFiles {
             .toString()
     }
 
-    /** For the page (bridge): what was shared since it last asked, as JSON; "" if nothing. */
-    fun take(): String {
-        val token = SharePolicy.newToken()
-        val (items, text) = synchronized(lock) {
-            val taken = pending
-            val words = pendingText
-            pending = emptyList()
-            pendingText = null
-            if (taken.isNotEmpty()) {
-                served[token] = taken
+    /**
+     * Every file in a folder chosen in Android's picker ([tree]), subfolders included, served
+     * like a share: JSON `{files, missed}`, where each name is the path from the folder
+     * ("Trip/Day 1/a.jpg") and `missed` counts subfolders that couldn't be listed whole, or
+     * `{error: "too_big"}`. Asks the storage app once per folder: call off the main thread.
+     */
+    fun folder(context: Context, tree: Uri): String {
+        if (!SharePolicy.accepts(tree.scheme, tree.authority, context.packageName)) throw IOException("not another app's folder")
+        val resolver = context.contentResolver
+        val top = DocumentsContract.getTreeDocumentId(tree)
+        val topName = nameOf(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, top))
+        val items = mutableListOf<Item>()
+        var missed = 0
+        val seen = hashSetOf(top)
+        val waiting = ArrayDeque(listOf(top to topName))
+        while (waiting.isNotEmpty()) {
+            val (folder, path) = waiting.removeFirst()
+            try {
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder)
+                resolver.query(children, FOLDER_COLUMNS, null, null, null)!!.use { cursor ->
+                    if (cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING)) missed++ // more to come: not whole
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0)
+                        val name = "$path/" + SharePolicy.fileName(cursor.getString(1), items.size, null)
+                        val type = cursor.getString(2)
+                        if (type == Document.MIME_TYPE_DIR) {
+                            if (seen.add(id)) waiting += id to name
+                            continue
+                        }
+                        if (items.size == MAX_FOLDER_FILES) return JSONObject().put("error", "too_big").toString()
+                        items += Item(
+                            DocumentsContract.buildDocumentUriUsingTree(tree, id),
+                            name,
+                            SharePolicy.mime(type, null),
+                            if (cursor.isNull(3)) -1 else cursor.getLong(3),
+                            cursor.getLong(4),
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "Couldn't list a folder", e)
+                missed++
+            }
+        }
+        return JSONObject().put("files", keep(SharePolicy.newToken(), items)).put("missed", missed).toString()
+    }
+
+    private val FOLDER_COLUMNS = arrayOf(
+        Document.COLUMN_DOCUMENT_ID,
+        Document.COLUMN_DISPLAY_NAME,
+        Document.COLUMN_MIME_TYPE,
+        Document.COLUMN_SIZE,
+        Document.COLUMN_LAST_MODIFIED,
+    )
+
+    /** Serve [items] under [token] from now on; what the page needs to fetch them. */
+    // ponytail: only the last KEEP_TOKENS shares and folders are served, so four newer ones cut off
+    // a folder still being sent (it fails, saying so). Let the page release them if that bites.
+    private fun keep(token: String, items: List<Item>): JSONArray {
+        if (items.isNotEmpty()) {
+            synchronized(lock) {
+                served[token] = items
                 while (served.size > KEEP_TOKENS) served.remove(served.keys.first())
             }
-            taken to words
         }
-        if (items.isEmpty() && text == null) return ""
         val files = JSONArray()
         items.forEachIndexed { index, item ->
             files.put(
@@ -163,9 +220,24 @@ object SharedFiles {
                     .put("url", SharePolicy.path(token, index))
                     .put("name", item.name)
                     .put("mime", item.mime)
-                    .put("size", item.size),
+                    .put("size", item.size)
+                    .put("modified", item.modified),
             )
         }
+        return files
+    }
+
+    /** For the page (bridge): what was shared since it last asked, as JSON; "" if nothing. */
+    fun take(): String {
+        val (items, text) = synchronized(lock) {
+            val taken = pending
+            val words = pendingText
+            pending = emptyList()
+            pendingText = null
+            taken to words
+        }
+        if (items.isEmpty() && text == null) return ""
+        val files = keep(SharePolicy.newToken(), items)
         return JSONObject().put("files", files).apply { if (text != null) put("text", text) }.toString()
     }
 
