@@ -11,6 +11,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 - **A tap opens a file instead of saving it again.** A photo, video, audio file, PDF or text opens right there, and videos and audio have a **Play** button. In the device's own window the row no longer offers to download a file that is already on that computer: it shows it in its folder. Saving is still one button away in a browser.
+- **A dock at the bottom, one place at a time: Send and Watch, with a Clipboard button beside them.** Files you have and past activity are behind the clock at the top. Back returns to the last place. While files wait to be sent, the send bar takes the dock's place. “Ready” is no longer shown while all is well.
 - **Watch is a section of its own on every device**, no longer mixed into *Sent to you*. **Choose a video…** is now **Share a video…**.
 - “Received” messages for a video offer **Play**.
 - When this device can't play a video (often `.mkv` in Safari and the Mac app), the message offers another way: open it in another app, or copy a link for a player such as VLC.

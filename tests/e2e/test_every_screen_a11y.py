@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_first_screen_a11y import LOW_CONTRAST, SMALL_TARGETS
 from tests.e2e.test_ui import Server, _start, sync_api
 
@@ -32,6 +33,7 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     other.goto(bravo.url)
     device = page.locator(".device", has_text="Bravo")
     device.wait_for()
+    open_place(page, "recent")
     page.locator(".file-row").first.wait_for()
     yield "the file list", "body"
     page.locator(".row-more").first.click()
@@ -107,7 +109,7 @@ def test_the_keyboard_always_shows_where_it_is(browser, devices: list[Server]) -
     alpha = devices[0]
     (alpha.root / "report.pdf").write_bytes(b"%PDF-1.4 " + b"x" * 3000)
     page = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
-    page.goto(alpha.url)
+    page.goto(alpha.url + "/#recent")
     page.locator(".file-row").first.wait_for()
     missing: list[str] = []
 

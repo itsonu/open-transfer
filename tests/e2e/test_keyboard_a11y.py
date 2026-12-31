@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_devices_ui import tile
 from tests.e2e.test_ui import Server, sync_api
 
@@ -55,8 +56,10 @@ def test_page_passes_the_accessibility_audit(full_mac: Server, page) -> None:  #
     expect(page.locator(".file-row")).to_have_count(7, timeout=10_000)
     assert page.evaluate(AUDIT) == []
     # …and with the send bar, a menu and the preview open.
+    open_place(page, "send")
     tile(page, "Bravo").locator(".device-button").click()
     assert page.evaluate(AUDIT) == []
+    open_place(page, "recent")
     page.locator(".file-row").first.locator(".row-more").click()
     assert page.evaluate(AUDIT) == []
     page.keyboard.press("Escape")

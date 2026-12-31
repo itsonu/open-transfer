@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_ui import Server, _start, sync_api
 from tests.test_mesh import lan_ip
 
@@ -84,8 +85,8 @@ def test_a_movie_on_one_app_plays_on_a_paired_one(  # type: ignore[no-untyped-de
     mac, phone = devices[0], devices[1]
     movie = mac.root / "movie.mp4"
     shutil.copy(films / "movie.mp4", movie)
-    page.goto(mac.url)
-    second_page.goto(phone.url)
+    page.goto(mac.url + "/#recent")
+    second_page.goto(phone.url + "/#watch")
     code = page.evaluate(
         "fetch('/api/pair/open', {method: 'POST'}).then(r => r.json()).then(d => d.code)"
     )
@@ -117,6 +118,7 @@ def test_a_movie_on_one_app_plays_on_a_paired_one(  # type: ignore[no-untyped-de
     assert downloads == []
     assert not list(phone.root.glob("*.mp4"))  # no copy on the phone
 
+    open_place(page, "watch")
     page.get_by_role("button", name="Stop sharing: movie.mp4").click()
     expect(second_page.locator("#watch-list")).to_be_hidden(timeout=5_000)
 
@@ -128,7 +130,7 @@ def test_a_received_video_plays_with_one_tap_and_is_never_downloaded_again(  # t
     shutil.copy(films / "movie.mp4", here.root / "movie.mp4")
     downloads: list[object] = []
     page.on("download", lambda d: downloads.append(d))
-    page.goto(here.url)
+    page.goto(here.url + "/#recent")
     page.locator("#file-list .row-title", has_text="movie.mp4").click()
     video = page.locator("#preview-stage video")
     plays_past(video, 0)
@@ -161,7 +163,7 @@ def share(page, name: str) -> None:  # type: ignore[no-untyped-def]
 
 
 def test_watch_streams_seeks_and_says_when_it_cant(mac: Server, page, second_page) -> None:  # type: ignore[no-untyped-def]
-    page.goto(mac.url)
+    page.goto(mac.url + "/#recent")
     for name in ("film.mkv", "clip.mp4", "broken.mkv"):
         share(page, name)
 
@@ -182,6 +184,7 @@ def test_watch_streams_seeks_and_says_when_it_cant(mac: Server, page, second_pag
         "clip.mp4",
         "film.mkv",
     ]  # not private.mp4
+    open_place(visitor, "watch")
     expect(visitor.locator("#file-list .file-row")).to_have_count(0)  # nothing was sent to it
     downloads: list[object] = []
     visitor.on("download", lambda d: downloads.append(d))
@@ -237,7 +240,7 @@ def test_choose_a_video_from_anywhere_preview_it_then_share(  # type: ignore[no-
     gen = _start(tmp_path, name="Mac", owner=True, host="0.0.0.0")
     server = next(gen)
     try:
-        page.goto(server.url)
+        page.goto(server.url + "/#watch")
         visitor = second_page
         visitor.goto(f"http://{lan_ip()}:{server.url.rsplit(':', 1)[1]}")
 

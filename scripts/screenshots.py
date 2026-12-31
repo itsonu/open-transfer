@@ -125,7 +125,6 @@ def main() -> None:
                 page = ctx.new_page()
                 page.goto(mac.local_url)
                 wait_devices(page, 3)
-                page.wait_for_selector(".file-row img.is-loaded")
                 page.wait_for_timeout(400)
                 page.screenshot(path=OUT / f"desktop-{scheme}.png")
                 ctx.close()

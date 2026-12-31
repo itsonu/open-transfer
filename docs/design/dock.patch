@@ -1,0 +1,1039 @@
+diff --git a/src/open_transfer/static/dock.css b/src/open_transfer/static/dock.css
+new file mode 100644
+index 0000000..04c729a
+--- /dev/null
++++ b/src/open_transfer/static/dock.css
+@@ -0,0 +1,258 @@
++/* Open Transfer — the dock. One place on screen at a time.
++   Loaded after app.css. Locked design: docs/design/DESIGN-SYSTEM.md */
++
++:root {
++  --fill: #e9e9ed; /* quiet buttons, segmented track, avatars */
++  --mark: rgba(0, 0, 0, 0.08); /* pill behind the current place */
++  --dock-glass: rgba(255, 255, 255, 0.78);
++  --notice: #fff1de;
++  --r-tile: 24px;
++  --r-card: 20px;
++  --r-sheet: 28px;
++  --tap: 48px;
++  --dock-h: 64px;
++  --dock-gap: 18px;
++  --spring: cubic-bezier(0.22, 1, 0.36, 1);
++  --t-move: 320ms;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --fill: #2c2c2e;
++    --mark: rgba(255, 255, 255, 0.16);
++    --dock-glass: rgba(44, 44, 46, 0.76);
++    --notice: #33230c;
++  }
++}
++
++/* ----------------------------------------------------------------- places */
++
++/* Every section says which places it belongs to (data-in). The others are off screen. */
++body[data-place="send"] #main-view > [data-in]:not([data-in~="send"]),
++body[data-place="shelf"] #main-view > [data-in]:not([data-in~="shelf"]),
++body[data-place="watch"] #main-view > [data-in]:not([data-in~="watch"]),
++body[data-place="recent"] #main-view > [data-in]:not([data-in~="recent"]),
++body[data-place="clipboard"] #main-view > [data-in]:not([data-in~="clipboard"]) {
++  display: none;
++}
++
++/* ------------------------------------------------------------------- dock */
++
++.dock-wrap {
++  position: fixed;
++  right: 0;
++  bottom: 0;
++  left: 0;
++  z-index: 30; /* over the page, under the send bar (40) and toasts (60) */
++  display: flex;
++  justify-content: center;
++  gap: 8px;
++  padding: 0 max(14px, env(safe-area-inset-right)) calc(var(--dock-gap) + env(safe-area-inset-bottom))
++    max(14px, env(safe-area-inset-left));
++  pointer-events: none;
++}
++
++.dock-wrap > * {
++  pointer-events: auto;
++}
++
++.dock,
++.dock-action {
++  height: var(--dock-h);
++  border-radius: var(--r-pill);
++  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.16), 0 0 0 1px var(--separator);
++  -webkit-backdrop-filter: saturate(180%) blur(24px);
++  backdrop-filter: saturate(180%) blur(24px);
++}
++
++.dock {
++  position: relative;
++  display: flex;
++  flex: 1;
++  padding: 5px;
++  background: var(--dock-glass);
++}
++
++.dock-item,
++.dock-action {
++  display: grid;
++  align-content: center;
++  justify-content: center;
++  justify-items: center;
++  gap: 2px;
++  font-size: 12px;
++  font-weight: 600;
++  line-height: 1.3;
++  white-space: nowrap;
++  transition: color var(--t-fast);
++}
++
++.dock-item {
++  position: relative; /* over the mark */
++  flex: 1 1 0;
++  border-radius: var(--r-pill);
++  color: var(--text-2);
++}
++
++.dock-item:hover {
++  text-decoration: none;
++}
++
++.dock-item[aria-current] {
++  color: var(--text); /* ink, not blue: blue is for the action */
++}
++
++.dock-action {
++  flex: none;
++  width: 78px;
++  padding: 0;
++  border: 0;
++  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--dock-glass);
++  color: var(--accent-text);
++}
++
++.dock-action[aria-current] {
++  background: var(--accent-fill);
++  color: var(--on-accent);
++}
++
++.dock-item:active > *,
++.dock-action:active > * {
++  transform: scale(0.94);
++}
++
++.dock-item:focus-visible,
++.dock-action:focus-visible {
++  outline-offset: -4px;
++}
++
++/* The mark slides with a transition, so a second tap can turn it around midway. */
++.dock-mark {
++  position: absolute;
++  top: 5px;
++  bottom: 5px;
++  left: 5px;
++  width: calc((100% - 10px) / 3);
++  border-radius: var(--r-pill);
++  background: var(--mark);
++  transition: transform var(--t-move) var(--spring), opacity var(--t-fast);
++}
++
++.dock[data-count="2"] .dock-mark {
++  width: calc((100% - 10px) / 2);
++}
++
++.dock[data-count="1"] .dock-mark {
++  width: calc(100% - 10px);
++}
++
++.dock[data-at="1"] .dock-mark {
++  transform: translateX(100%);
++}
++
++.dock[data-at="2"] .dock-mark {
++  transform: translateX(200%);
++}
++
++.dock[data-at="none"] .dock-mark {
++  opacity: 0; /* on Recent or Clipboard: no place is current */
++}
++
++/* The page scrolls under the dock and ends above it. */
++body.has-dock .app {
++  padding-bottom: calc(var(--dock-h) + 40px + env(safe-area-inset-bottom));
++}
++
++/* Files waiting to be sent: the send bar takes the dock's place. */
++body.has-send-bar .dock-wrap {
++  display: none;
++}
++
++/* The bottom belongs to the dock, so notes come from the top. */
++body.has-dock .toasts {
++  top: calc(64px + env(safe-area-inset-top));
++  bottom: auto;
++  flex-direction: column;
++}
++
++/* Quiet when fine: "Ready" is still announced, but not shown. */
++.connection[data-state="online"] {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  overflow: hidden;
++  clip-path: inset(50%);
++  white-space: nowrap;
++}
++
++.topbar .brand {
++  margin-right: auto;
++}
++
++@media (min-width: 600px) {
++  .dock {
++    flex: none;
++  }
++
++  .dock-item {
++    flex: none;
++    width: 124px;
++  }
++
++  .dock-item,
++  .dock-action {
++    grid-auto-flow: column;
++    align-items: center;
++    gap: 8px;
++    font-size: 14px;
++  }
++
++  .dock-action {
++    width: auto;
++    padding: 0 22px;
++  }
++}
++
++/* Short windows (a phone on its side): a slimmer bar. */
++@media (max-height: 480px) {
++  :root {
++    --dock-h: 52px;
++    --dock-gap: 8px;
++  }
++}
++
++/* TV remotes: the focused place has to be plain from the sofa. */
++@media (min-width: 1600px) and (hover: none) {
++  .dock-item:focus,
++  .dock-action:focus {
++    outline: 4px solid var(--text);
++    outline-offset: 2px;
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .dock-mark,
++  .dock-item,
++  .dock-action {
++    transition: none;
++  }
++}
++
++/* Windows high contrast throws backgrounds away: draw the shape instead. */
++@media (forced-colors: active) {
++  .dock,
++  .dock-action {
++    border: 1px solid ButtonText;
++  }
++
++  .dock-item[aria-current] {
++    outline: 2px solid Highlight;
++    outline-offset: -4px;
++  }
++}
++
++@media print {
++  .dock-wrap {
++    display: none;
++  }
++}
+diff --git a/src/open_transfer/static/dock.js b/src/open_transfer/static/dock.js
+new file mode 100644
+index 0000000..5c4673f
+--- /dev/null
++++ b/src/open_transfer/static/dock.js
+@@ -0,0 +1,136 @@
++// Open Transfer — the dock: one place on screen at a time.
++//
++// The places are the page's own sections, tagged in the template with data-in. This
++// module only chooses which are on screen; it never moves or rebuilds them, so the
++// modules that fill them don't need to know about it. Each place has an address
++// (#send, #watch…), so Back works: in browsers, and in the Android app, whose Back
++// button already goes back in the page.
++//
++// On this device's own window the dock never changes shape: a place with nothing in it
++// yet says so (#watch-none, #clipboard-none). Shelf appears once its section exists:
++// put <section id="shelf-section" data-in="shelf"> in the template.
++
++import { $, h, icon, state } from "./lib.js";
++
++const PLACES = [
++  { id: "send", label: "Send", icon: "swap", section: "#nearby" },
++  { id: "shelf", label: "Shelf", icon: "shelf", section: "#shelf-section" },
++  { id: "watch", label: "Watch", icon: "tv", section: "#watch-section" },
++];
++// On screen like a place, but opened from a button of its own.
++const EXTRAS = {
++  recent: { section: "#library", button: "#recent-button" },
++  clipboard: { section: "#clipboard-section", button: "#dock-clipboard" },
++};
++
++const main = $("#main-view");
++const wrap = $("#dock");
++const bar = wrap.querySelector(".dock");
++const scrolled = {}; // where each place was scrolled to
++
++const present = (selector) => {
++  const el = $(selector);
++  return Boolean(el) && !el.hidden;
++};
++const known = (id) => (id !== "recent" || state.info.owner) && (PLACES.some((p) => p.id === id) || id in EXTRAS);
++const current = () => document.body.dataset.place;
++const wanted = () => {
++  const id = location.hash.slice(1);
++  return known(id) ? id : "send";
++};
++
++/** Put ``id`` on screen. The address is the source of truth: go() changes it, this follows. */
++function show(id) {
++  const before = current();
++  if (before !== id) {
++    scrolled[before] = window.scrollY;
++    document.body.dataset.place = id;
++    window.scrollTo(0, scrolled[id] || 0);
++  }
++  render();
++}
++
++export function go(id) {
++  if (!known(id) || id === current()) return;
++  history.pushState(null, "", `#${id}`);
++  show(id);
++}
++
++function render() {
++  const owner = state.info.owner;
++  const shown = PLACES.filter((p) => p.id === "send" || present(p.section) || (owner && $(p.section)));
++  // One place isn't a choice: a visitor's page with nothing else to open has no dock.
++  const clipboard = owner || present(EXTRAS.clipboard.section);
++  $("#watch-none").hidden = present("#watch-section");
++  $("#clipboard-none").hidden = present("#clipboard-section");
++  const hide = main.hidden || (shown.length < 2 && !clipboard);
++  wrap.hidden = hide;
++  document.body.classList.toggle("has-dock", !hide);
++  $("#dock-clipboard").hidden = !clipboard;
++  $("#recent-button").hidden = main.hidden || !owner;
++
++  const ids = shown.map((p) => p.id).join();
++  if (bar.dataset.ids !== ids) {
++    bar.dataset.ids = ids;
++    bar.dataset.count = shown.length;
++    bar.querySelectorAll(".dock-item").forEach((el) => el.remove());
++    bar.append(
++      ...shown.map((p) =>
++        h("a", { class: "dock-item", href: `#${p.id}`, dataset: { go: p.id } }, icon(p.icon), h("span", {}, p.label)),
++      ),
++    );
++  }
++  const at = shown.findIndex((p) => p.id === current());
++  bar.dataset.at = at < 0 ? "none" : at;
++  for (const el of bar.querySelectorAll(".dock-item")) mark(el, el.dataset.go === current());
++  for (const [id, extra] of Object.entries(EXTRAS)) mark($(extra.button), id === current());
++}
++
++const mark = (el, on) => (on ? el.setAttribute("aria-current", "page") : el.removeAttribute("aria-current"));
++
++// ------------------------------------------------------------------- wiring
++
++wrap.addEventListener("click", (event) => {
++  const item = event.target.closest(".dock-item");
++  if (!item || event.metaKey || event.ctrlKey) return;
++  event.preventDefault();
++  if (item.dataset.go === current()) window.scrollTo({ top: 0, behavior: "smooth" });
++  else go(item.dataset.go);
++});
++for (const [id, extra] of Object.entries(EXTRAS)) {
++  // A second press puts you back where you were.
++  $(extra.button).addEventListener("click", () => (id === current() ? history.back() : go(id)));
++}
++window.addEventListener("popstate", () => show(wanted()));
++window.addEventListener("hashchange", () => show(wanted()));
++
++// "/" searches: the search boxes are on Recent, so go there before app.js looks for one.
++document.addEventListener(
++  "keydown",
++  (event) => {
++    const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
++    if (event.key !== "/" || typing || event.ctrlKey || event.metaKey || event.altKey) return;
++    if (main.hidden || document.querySelector("dialog[open]") || current() === "clipboard") return;
++    if (state.info.owner) go("recent");
++  },
++  true,
++);
++
++// Sections appear and go as devices and files do; follow them.
++const watcher = new MutationObserver(render);
++for (const selector of ["#main-view", "#shelf-section", "#watch-section", "#clipboard-section"]) {
++  const el = $(selector);
++  if (el) watcher.observe(el, { attributes: true, attributeFilter: ["hidden"] });
++}
++// Files just chosen, dropped, pasted or shared from another app: Send is where you say who gets them.
++let staged = false;
++new MutationObserver(() => {
++  const now = document.body.classList.contains("has-send-bar");
++  if (now && !staged) go("send");
++  staged = now;
++}).observe(document.body, { attributes: true, attributeFilter: ["class"] });
++
++// A visitor's browser has only its own files: they stay with Send, on one page.
++if (!state.info.owner) for (const id of ["#library", "#history-section"]) $(id).dataset.in = "send";
++
++show(wanted());
+diff --git a/src/open_transfer/templates/index.html b/src/open_transfer/templates/index.html
+index 586bbb5..940edf0 100644
+--- a/src/open_transfer/templates/index.html
++++ b/src/open_transfer/templates/index.html
+@@ -16,9 +16,11 @@
+   <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+   <link rel="manifest" href="{{ url_for('manifest') }}">
+   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=version) }}">
++  <link rel="stylesheet" href="{{ url_for('static', filename='dock.css', v=version) }}">
+   <script type="module" src="{{ url_for('static', filename='app.js', v=version) }}"></script>
++  <script type="module" src="{{ url_for('static', filename='dock.js', v=version) }}"></script>
+ </head>
+-<body>
++<body data-place="send">
+   <a class="skip-link" href="#main">Skip to content</a>
+ 
+   <svg width="0" height="0" class="sprite" aria-hidden="true" focusable="false">
+@@ -68,6 +70,10 @@
+     <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+     <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
++    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4"/></symbol>
++    <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M3 18.5h18M5.5 21v-2.5M18.5 21v-2.5M6 15.5V6h4v9.5M10 15.5V4h4v11.5M14.3 7.3l3.3-.9 2.3 8.4"/></symbol>
++    <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2.2"/><path d="M8.5 20.5h7M10.3 8.2v5.2l4.4-2.6z"/></symbol>
++    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M9 4.5H7.5a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2H15M9 3h6v3.5H9zM9 12h6M9 16h4"/></symbol>
+     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M4 12h16"/></symbol>
+   </svg>
+ 
+@@ -84,6 +90,9 @@
+       <button class="icon-btn" id="notify-button" type="button" aria-label="Turn on notifications" title="Get notified about files, even when this window is in the background" hidden>
+         <svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg>
+       </button>
++      <button class="icon-btn" id="recent-button" type="button" aria-label="Recent files and activity" title="Recent files and activity" hidden>
++        <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
++      </button>
+       <button class="btn btn-tinted" id="connect-button" type="button" hidden>
+         <svg class="icon" aria-hidden="true"><use href="#i-qr"/></svg>
+         <span>Add device</span>
+@@ -110,7 +119,7 @@
+       <!-- Main view -->
+       <div class="view" id="main-view" hidden>
+         <h1 class="visually-hidden">Send and receive files</h1>
+-        <section class="nearby" id="nearby" aria-labelledby="nearby-title">
++        <section class="nearby" id="nearby" data-in="send" aria-labelledby="nearby-title">
+           <div class="me-line">
+             <span class="me-icon" id="me-icon" aria-hidden="true"></span>
+             <div class="me-text">
+@@ -153,7 +162,7 @@
+           </div>
+         </section>
+ 
+-        <section class="send" id="send-section" aria-labelledby="drop-title">
++        <section class="send" id="send-section" data-in="send" aria-labelledby="drop-title">
+           <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-describedby="drop-hint">
+             <div class="drop-icon" aria-hidden="true"><svg class="icon"><use href="#i-upload"/></svg></div>
+             <h2 class="drop-title" id="drop-title">
+@@ -174,7 +183,7 @@
+           <label class="keep-place" id="keep-place-row" hidden><input type="checkbox" id="keep-place"> Keep where photos and videos were taken</label>
+         </section>
+ 
+-        <section class="watch" id="watch-section" aria-labelledby="watch-title" hidden>
++        <section class="watch" id="watch-section" data-in="watch" aria-labelledby="watch-title" hidden>
+           <div class="section-head">
+             <h2 id="watch-title">Watch on another device</h2>
+             <span class="section-meta" id="watch-meta"></span>
+@@ -199,13 +208,13 @@
+           <ul class="list card" id="watch-list" hidden></ul>
+         </section>
+ 
+-        <section class="transfers" id="activity" aria-label="Transfers" hidden>
++        <section class="transfers" id="activity" data-in="send recent" aria-label="Transfers" hidden>
+           <div class="section-head"><h2>Transfers</h2></div>
+           <ul class="list card jobs" id="job-list"></ul>
+           <ul class="list card jobs" id="incoming-list"></ul>
+         </section>
+ 
+-        <section class="transfers" id="transfers" aria-label="Uploads" hidden>
++        <section class="transfers" id="transfers" data-in="send recent" aria-label="Uploads" hidden>
+           <div class="section-head">
+             <h2>Sending</h2>
+             <span class="section-meta" id="transfers-meta"></span>
+@@ -214,7 +223,7 @@
+           <ul class="list card" id="transfer-list"></ul>
+         </section>
+ 
+-        <section class="transfers" id="history-section" aria-labelledby="history-title" hidden>
++        <section class="transfers" id="history-section" data-in="recent" aria-labelledby="history-title" hidden>
+           <div class="section-head">
+             <h2 id="history-title">Activity</h2>
+             <span class="section-meta" id="history-meta"></span>
+@@ -243,7 +252,7 @@
+           <p class="muted history-empty" id="history-empty" hidden>Nothing matches.</p>
+         </section>
+ 
+-        <section class="transfers clipboard" id="clipboard-section" aria-labelledby="clip-title" hidden>
++        <section class="transfers clipboard" id="clipboard-section" data-in="clipboard" aria-labelledby="clip-title" hidden>
+           <div class="section-head">
+             <h2 id="clip-title">Clipboard</h2>
+             <span class="section-meta" id="clip-meta"></span>
+@@ -270,7 +279,18 @@
+           <ul class="list card" id="clip-list" hidden></ul>
+         </section>
+ 
+-        <section class="library" id="library" aria-labelledby="library-title">
++        <div class="empty card" id="watch-none" data-in="watch" hidden>
++          <div class="empty-icon" aria-hidden="true"><svg class="icon"><use href="#i-tv"/></svg></div>
++          <h2>Nothing to watch yet</h2>
++          <p class="muted">Videos shared to watch on this Wi‑Fi show up here.</p>
++        </div>
++        <div class="empty card" id="clipboard-none" data-in="clipboard" hidden>
++          <div class="empty-icon" aria-hidden="true"><svg class="icon"><use href="#i-clip"/></svg></div>
++          <h2>Pair a device first</h2>
++          <p class="muted">Then what you copy here can be pasted there.</p>
++        </div>
++
++        <section class="library" id="library" data-in="recent" aria-labelledby="library-title">
+           <div class="section-head">
+             <h2 id="library-title">Shared files</h2>
+             <span class="section-meta" id="library-meta"></span>
+@@ -367,6 +387,14 @@
+     </footer>
+   </div>
+ 
++  <!-- The dock: static/dock.js fills in the places that exist. -->
++  <div class="dock-wrap" id="dock" hidden>
++    <nav class="dock" aria-label="Places" data-at="0" data-count="1"><span class="dock-mark" aria-hidden="true"></span></nav>
++    <button class="dock-action" id="dock-clipboard" type="button" hidden>
++      <svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>Clipboard</span>
++    </button>
++  </div>
++
+   <div class="drop-overlay" id="drop-overlay" aria-hidden="true">
+     <div class="drop-overlay-inner">
+       <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
+diff --git a/tests/e2e/places.py b/tests/e2e/places.py
+new file mode 100644
+index 0000000..79ca96d
+--- /dev/null
++++ b/tests/e2e/places.py
+@@ -0,0 +1,9 @@
++"""The dock shows one place at a time: open the one a test needs."""
++
++from __future__ import annotations
++
++
++def open_place(page, name: str) -> None:  # type: ignore[no-untyped-def]
++    """send · watch · recent · clipboard. Same as pressing its button."""
++    page.evaluate("(name) => { location.hash = name; }", name)
++    page.wait_for_function("(name) => document.body.dataset.place === name", arg=name)
+diff --git a/tests/e2e/test_activity.py b/tests/e2e/test_activity.py
+index b516c4d..f7ee227 100644
+--- a/tests/e2e/test_activity.py
++++ b/tests/e2e/test_activity.py
+@@ -8,6 +8,7 @@ from pathlib import Path
+ 
+ import pytest
+ 
++from tests.e2e.places import open_place
+ from tests.e2e.test_clipboard import pair_of_apps  # noqa: F401 - fixture
+ from tests.e2e.test_devices_ui import tile
+ from tests.e2e.test_ui import Server, sync_api
+@@ -42,6 +43,7 @@ def test_activity_by_day_with_search_and_filters(
+             "Delivered", timeout=10_000
+         )
+ 
++    open_place(page, "recent")
+     rows = page.locator("#history-list .history-row")
+     expect(rows).to_have_count(2, timeout=10_000)
+     expect(page.locator("#history-list .history-day").first).to_have_text("Today")
+@@ -62,6 +64,7 @@ def test_activity_by_day_with_search_and_filters(
+ 
+     # The receiver's activity shows it too, and survives a reload (it's kept on the device).
+     second_page.reload()
++    open_place(second_page, "recent")
+     received = second_page.locator("#history-list .history-row", has_text="alpha-notes.txt")
+     expect(received).to_be_visible(timeout=10_000)
+     expect(received).to_contain_text("From Alpha")
+@@ -240,7 +243,7 @@ def test_activity_says_who_didnt_get_it_and_why(tmp_path: Path, page) -> None:
+     gen = _start(tmp_path, name="Mac", owner=True)
+     server = next(gen)
+     try:
+-        page.goto(server.url)
++        page.goto(server.url + "/#recent")
+         row = page.locator(".history-row", has_text="2 files")
+         expect(row.locator(".history-dir")).to_have_text("Partly sent")
+         expect(row.locator(".history-names")).to_have_text("Sunset.png, Boarding pass.pdf")
+diff --git a/tests/e2e/test_clipboard.py b/tests/e2e/test_clipboard.py
+index cf0fb3d..c704261 100644
+--- a/tests/e2e/test_clipboard.py
++++ b/tests/e2e/test_clipboard.py
+@@ -103,7 +103,7 @@ def test_pasting_something_private_asks_first(mac: Server, page) -> None:  # typ
+ 
+ def test_copy_shortcut_on_a_file(mac: Server, clip_page) -> None:  # type: ignore[no-untyped-def]
+     page = clip_page
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     notes = page.locator(".file-row", has_text="notes.txt")
+     expect(notes).to_be_visible(timeout=10_000)
+     notes.locator(".row-title").focus()
+@@ -212,8 +212,8 @@ def test_clipboard_syncs_between_paired_apps(pair_of_apps: tuple[Server, Server]
+     b_ctx = browser.new_context(permissions=CLIPBOARD)
+     a, b = a_ctx.new_page(), b_ctx.new_page()
+     try:
+-        a.goto(alpha.url)
+-        b.goto(bravo.url)
++        a.goto(alpha.url + "/#clipboard")
++        b.goto(bravo.url + "/#clipboard")
+         for pg, other in ((a, "Bravo"), (b, "Alpha")):
+             section = pg.locator("#clipboard-section")
+             expect(section).to_be_visible(timeout=10_000)
+@@ -263,7 +263,7 @@ def test_private_clips_ask_first_and_are_not_kept(
+     ctx = browser.new_context(permissions=CLIPBOARD)
+     a = ctx.new_page()
+     try:
+-        a.goto(alpha.url)
++        a.goto(alpha.url + "/#clipboard")
+         expect(a.locator("#clipboard-section")).to_be_visible(timeout=10_000)
+         a.evaluate("navigator.clipboard.writeText('Tr0ub4dor&3xQ!')")
+         a.click("#clip-push")
+@@ -285,7 +285,7 @@ def test_auto_share_sends_what_you_copy(pair_of_apps: tuple[Server, Server], bro
+     ctx = browser.new_context(permissions=CLIPBOARD)
+     a = ctx.new_page()
+     try:
+-        a.goto(alpha.url)
++        a.goto(alpha.url + "/#clipboard")
+         expect(a.locator("#clip-sync-note")).to_contain_text("Bravo", timeout=10_000)
+         a.evaluate("navigator.clipboard.writeText('already there')")
+         a.check("#clip-auto")
+@@ -325,7 +325,7 @@ def test_where_clipboard_sync_can_run_it_is_the_only_switch(
+     try:
+         a.add_init_script("localStorage.setItem('ot-clip-auto', '1')")  # ticked before
+         a.route("**/api/sync", native_access)
+-        a.goto(alpha.url)
++        a.goto(alpha.url + "/#clipboard")
+         expect(a.locator("#clip-sync-state")).to_have_text("Off", timeout=10_000)
+         expect(a.locator("#clip-sync-note")).to_be_visible()
+         expect(a.locator("label.clip-auto")).to_be_hidden()
+diff --git a/tests/e2e/test_devices_ui.py b/tests/e2e/test_devices_ui.py
+index aa9a515..0377ced 100644
+--- a/tests/e2e/test_devices_ui.py
++++ b/tests/e2e/test_devices_ui.py
+@@ -15,6 +15,7 @@ from pathlib import Path
+ import pytest
+ 
+ from open_transfer import network
++from tests.e2e.places import open_place
+ from tests.e2e.test_clipboard import call
+ from tests.e2e.test_ui import Server, sync_api
+ 
+@@ -66,6 +67,7 @@ def test_send_to_a_chosen_device_and_accept(
+     expect(sent.locator(".row-sub")).to_have_text(
+         re.compile(r"^300 KB · [^·]+ · [\d.]+ (KB|MB|GB)/s$")
+     )
++    open_place(second_page, "recent")
+     expect(second_page.locator(".file-row", has_text="Holiday photo.jpg")).to_be_visible(
+         timeout=8000
+     )
+@@ -404,6 +406,7 @@ def test_send_a_link_and_open_it_on_the_other_device(
+     expect(page.locator("#send-bar-files")).to_contain_text("Link example.com.txt")
+     page.click("#send-go")
+     second_page.click("#incoming-accept", timeout=10_000)
++    open_place(second_page, "recent")
+     row = second_page.locator("#file-list .file-row", has_text="Link example.com")
+     expect(row.locator(".row-text")).to_have_text("https://example.com/trip?id=42", timeout=10_000)
+     expect(row.get_by_role("link", name="Open link")).to_have_attribute(
+diff --git a/tests/e2e/test_dock.py b/tests/e2e/test_dock.py
+new file mode 100644
+index 0000000..bfbf582
+--- /dev/null
++++ b/tests/e2e/test_dock.py
+@@ -0,0 +1,141 @@
++"""The dock: one place on screen at a time, on every size the app runs at.
++
++The same page is the Android app, the Mac and Windows windows, Linux and any browser,
++so the sizes below stand for those.
++"""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++
++import pytest
++
++from tests.e2e.test_devices_ui import tile
++from tests.e2e.test_ui import Server, server, sync_api  # noqa: F401 - a fixture
++
++pytestmark = pytest.mark.e2e
++expect = sync_api.expect
++
++SIZES = {
++    "small-phone": (320, 568),
++    "android-phone": (412, 915),
++    "phone-sideways": (844, 390),
++    "tablet": (800, 1280),
++    "desktop-window": (1000, 760),
++    "large-window": (1920, 1080),
++}
++
++
++def place(pg) -> str:  # type: ignore[no-untyped-def]
++    return pg.evaluate("document.body.dataset.place")  # type: ignore[no-any-return]
++
++
++def item(pg, name: str):  # type: ignore[no-untyped-def]
++    return pg.locator("#dock .dock-item", has_text=name)
++
++
++def open_alpha(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
++    page.goto(devices[0].url)
++    expect(tile(page, "Bravo")).to_be_visible(timeout=10_000)
++
++
++def test_places_and_the_back_button(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
++    open_alpha(devices, page)
++    expect(item(page, "Send")).to_have_attribute("aria-current", "page")
++    page.locator("#dock-clipboard").click()
++    expect(page.locator("#clipboard-none")).to_be_visible()
++    expect(page.locator("#nearby")).to_be_hidden()
++    expect(page.locator("#dock-clipboard")).to_have_attribute("aria-current", "page")
++    page.locator("#recent-button").click()
++    expect(page.locator("#library")).to_be_visible()
++    page.go_back()  # Android's Back does this
++    expect(page.locator("#clipboard-none")).to_be_visible()
++    page.go_back()
++    expect(page.locator("#nearby")).to_be_visible()
++    assert place(page) == "send"
++
++
++def test_an_address_opens_its_place(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
++    page.goto(devices[0].url + "/#recent")
++    expect(page.locator("#library")).to_be_visible(timeout=10_000)
++    page.goto(devices[0].url + "/#nonsense")
++    expect(page.locator("#nearby")).to_be_visible(timeout=10_000)
++
++
++def test_choosing_files_goes_to_send_and_hides_the_dock(  # type: ignore[no-untyped-def]
++    devices: list[Server], page, tmp_path: Path
++) -> None:
++    open_alpha(devices, page)
++    page.locator("#recent-button").click()
++    sample = tmp_path / "hello.txt"
++    sample.write_text("hi")
++    page.locator("#file-input").set_input_files(str(sample))
++    expect(page.locator("#send-bar")).to_be_visible()
++    expect(page.locator("#nearby")).to_be_visible()
++    expect(page.locator("#dock")).to_be_hidden()
++    page.locator("#send-clear").click()
++    expect(page.locator("#dock")).to_be_visible()
++
++
++def test_slash_finds_the_search_box(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
++    open_alpha(devices, page)
++    page.keyboard.press("/")
++    assert place(page) == "recent"
++
++
++def test_a_visitor_gets_one_page_and_no_dock(server: Server, page) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
++    page.goto(server.url)
++    expect(page.locator("#dropzone")).to_be_visible()
++    expect(page.locator("#library")).to_be_visible()
++    expect(page.locator("#dock")).to_be_hidden()
++    expect(page.locator("#recent-button")).to_be_hidden()
++
++
++@pytest.mark.parametrize("size", SIZES)
++def test_the_dock_fits(size: str, devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
++    width, height = SIZES[size]
++    page.set_viewport_size({"width": width, "height": height})
++    open_alpha(devices, page)
++    # Shelf isn't built yet; its section alone puts it in the dock, so test with all three.
++    page.evaluate(
++        """() => {
++            const s = document.createElement("section");
++            s.id = "shelf-section"; s.dataset.in = "shelf";
++            document.querySelector("#main-view").append(s);
++            document.querySelector("#watch-section").hidden = false;
++        }"""
++    )
++    expect(page.locator("#dock .dock-item")).to_have_count(3)
++    assert page.evaluate("document.documentElement.scrollWidth") <= width
++    for box in page.locator("#dock .dock-item, #dock .dock-action").evaluate_all(
++        """els => els.map(e => {
++            const r = e.getBoundingClientRect(), t = e.querySelector("span").getBoundingClientRect();
++            return { w: r.width, h: r.height, in: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
++                     gap: Math.min(t.left - r.left, r.right - t.right) };
++        })"""
++    ):
++        assert box["w"] >= 44, box
++        assert box["h"] >= 40, box
++        assert box["in"], box
++        assert box["gap"] >= 4, box  # the label never touches the edge
++    # The mark sits under the current place.
++    item(page, "Watch").click()
++    expect(item(page, "Watch")).to_have_attribute("aria-current", "page")
++    page.wait_for_timeout(500)
++    mark, target = (
++        page.locator(s).bounding_box() for s in ("#dock .dock-mark", "#dock [data-go=watch]")
++    )
++    assert mark
++    assert target
++    assert abs(mark["x"] - target["x"]) < 2
++    assert abs(mark["width"] - target["width"]) < 2
++
++
++def test_reduced_motion_doesnt_slide(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
++    page.emulate_media(reduced_motion="reduce")
++    open_alpha(devices, page)
++    duration = page.locator("#dock .dock-mark").evaluate(
++        "e => getComputedStyle(e).transitionDuration"
++    )
++    assert re.fullmatch(r"(0s|0\.0+1s|1e-05s)(, .*)?", duration), duration
+diff --git a/tests/e2e/test_every_screen_a11y.py b/tests/e2e/test_every_screen_a11y.py
+index cf70d1e..59c0424 100644
+--- a/tests/e2e/test_every_screen_a11y.py
++++ b/tests/e2e/test_every_screen_a11y.py
+@@ -8,6 +8,7 @@ from pathlib import Path
+ 
+ import pytest
+ 
++from tests.e2e.places import open_place
+ from tests.e2e.test_first_screen_a11y import LOW_CONTRAST, SMALL_TARGETS
+ from tests.e2e.test_ui import Server, _start, sync_api
+ 
+@@ -32,6 +33,7 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
+     other.goto(bravo.url)
+     device = page.locator(".device", has_text="Bravo")
+     device.wait_for()
++    open_place(page, "recent")
+     page.locator(".file-row").first.wait_for()
+     yield "the file list", "body"
+     page.locator(".row-more").first.click()
+@@ -107,7 +109,7 @@ def test_the_keyboard_always_shows_where_it_is(browser, devices: list[Server]) -
+     alpha = devices[0]
+     (alpha.root / "report.pdf").write_bytes(b"%PDF-1.4 " + b"x" * 3000)
+     page = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
+-    page.goto(alpha.url)
++    page.goto(alpha.url + "/#recent")
+     page.locator(".file-row").first.wait_for()
+     missing: list[str] = []
+ 
+diff --git a/tests/e2e/test_keyboard_a11y.py b/tests/e2e/test_keyboard_a11y.py
+index d34669b..ac5a6b0 100644
+--- a/tests/e2e/test_keyboard_a11y.py
++++ b/tests/e2e/test_keyboard_a11y.py
+@@ -7,6 +7,7 @@ from pathlib import Path
+ 
+ import pytest
+ 
++from tests.e2e.places import open_place
+ from tests.e2e.test_devices_ui import tile
+ from tests.e2e.test_ui import Server, sync_api
+ 
+@@ -55,8 +56,10 @@ def test_page_passes_the_accessibility_audit(full_mac: Server, page) -> None:  #
+     expect(page.locator(".file-row")).to_have_count(7, timeout=10_000)
+     assert page.evaluate(AUDIT) == []
+     # …and with the send bar, a menu and the preview open.
++    open_place(page, "send")
+     tile(page, "Bravo").locator(".device-button").click()
+     assert page.evaluate(AUDIT) == []
++    open_place(page, "recent")
+     page.locator(".file-row").first.locator(".row-more").click()
+     assert page.evaluate(AUDIT) == []
+     page.keyboard.press("Escape")
+diff --git a/tests/e2e/test_media.py b/tests/e2e/test_media.py
+index 8c41fc8..092242f 100644
+--- a/tests/e2e/test_media.py
++++ b/tests/e2e/test_media.py
+@@ -67,7 +67,7 @@ def test_preview_steps_through_files_and_closes(mac: Server, page) -> None:  # t
+     page.add_init_script(
+         "Object.defineProperty(navigator, 'pdfViewerEnabled', { get: () => true })"
+     )
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     row = page.locator(".file-row", has_text="beach.png")
+     expect(row).to_be_visible(timeout=10_000)
+     row.locator(".thumb").click()
+@@ -97,7 +97,7 @@ def test_no_pdf_viewer_means_no_pdf_preview(mac: Server, page) -> None:  # type:
+     page.add_init_script(
+         "Object.defineProperty(navigator, 'pdfViewerEnabled', { get: () => false })"
+     )
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     row = page.locator(".file-row", has_text="contract.pdf")
+     expect(row).to_be_visible(timeout=10_000)
+     row.locator(".row-more").click()
+@@ -118,7 +118,7 @@ def test_no_pdf_viewer_means_no_pdf_preview(mac: Server, page) -> None:  # type:
+ 
+ def test_preview_keeps_text_as_text(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
+     (mac.root / "page.html").write_text("<img src=x onerror=alert(1)><b>bold</b>")
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     row = page.locator(".file-row", has_text="page.html")
+     expect(row).to_be_visible(timeout=10_000)
+     row.locator(".row-more").click()
+@@ -132,7 +132,7 @@ def test_preview_keeps_text_as_text(mac: Server, page) -> None:  # type: ignore[
+ 
+ 
+ def test_videos_get_a_frame_thumbnail(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     row = page.locator(".file-row", has_text="clip.mp4")
+     expect(row).to_be_visible(timeout=10_000)
+     video = row.locator(".thumb video")
+@@ -145,7 +145,7 @@ def test_a_video_this_browser_cannot_play_gets_no_frame_thumbnail(mac: Server, p
+     the Mac app's page was ended at 16 GB and loaded again, every half minute. Chromium
+     says no to .mov instead, so that is what stands in here."""
+     (mac.root / "holiday.mov").write_bytes(b"\x00\x00\x00\x14ftypqt  " + b"\x00" * 64)
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     row = page.locator(".file-row", has_text="holiday.mov")
+     expect(row).to_be_visible(timeout=10_000)
+     assert page.evaluate("document.createElement('video').canPlayType('video/quicktime')") == ""
+@@ -179,7 +179,7 @@ def test_staged_and_sent_images_show_thumbnails(
+ 
+ 
+ def test_gallery_view_filters_sorts_and_remembers(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     expect(page.locator(".file-row")).to_have_count(5, timeout=10_000)
+     assert names(page)[0] == "clip.mp4"  # newest first
+     page.click("#view-grid")
+@@ -211,7 +211,7 @@ def test_quick_actions_menu_by_mouse_and_keyboard(mac: Server, browser) -> None:
+     context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
+     page = context.new_page()
+     try:
+-        page.goto(mac.url)
++        page.goto(mac.url + "/#recent")
+         row = page.locator(".file-row", has_text="notes.txt")
+         expect(row).to_be_visible(timeout=10_000)
+         more = row.locator(".row-more")
+@@ -280,7 +280,7 @@ def test_the_android_app_shares_a_received_file_to_other_apps(mac: Server, page)
+         "window.__out = []; window.OpenTransferAndroid = {"
+         " openFile() {}, shareFile(name) { window.__out.push(name); } };"
+     )
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     row = page.locator(".file-row", has_text="notes.txt")
+     expect(row).to_be_visible(timeout=10_000)
+     row.locator(".row-more").click()
+@@ -295,7 +295,7 @@ def test_received_text_and_links_read_in_the_list(mac: Server, page) -> None:  #
+     (mac.root / "Link Trip plan.txt").write_bytes(b"Trip plan\nhttps://example.com/trip?id=42")
+     (mac.root / "sneaky.txt").write_bytes(b"javascript:alert(1)")
+     (mac.root / "long.txt").write_bytes(b"https://example.com/big\n" + b"x" * 8_000)
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+ 
+     trip = page.locator(".file-row", has_text="Link Trip plan.txt")
+     expect(trip.locator(".row-text")).to_have_text("Trip plan")
+diff --git a/tests/e2e/test_nearby_send.py b/tests/e2e/test_nearby_send.py
+index cfc17aa..1a91842 100644
+--- a/tests/e2e/test_nearby_send.py
++++ b/tests/e2e/test_nearby_send.py
+@@ -234,7 +234,7 @@ def test_device_grid_fits_phones_tablets_and_desktops(
+         expect(pg.locator("#send-bar")).to_be_visible()
+         pg.evaluate("window.scrollTo(0, document.scrollingElement.scrollHeight)")
+         bar_top = pg.locator("#send-bar").bounding_box()["y"]
+-        last = pg.locator("main .view:not([hidden]) > section:not([hidden])").last.bounding_box()
++        last = pg.locator("main .view:not([hidden]) > section:visible").last.bounding_box()
+         assert last["y"] + last["height"] <= bar_top + 1, (last, bar_top)
+         # Every send-bar button fits: the bar is fixed, so one past the edge doesn't scroll.
+         for button in pg.locator("#send-bar button:visible").all():
+diff --git a/tests/e2e/test_sync_ui.py b/tests/e2e/test_sync_ui.py
+index af67676..dfc8d02 100644
+--- a/tests/e2e/test_sync_ui.py
++++ b/tests/e2e/test_sync_ui.py
+@@ -32,7 +32,7 @@ def two_apps(tmp_path: Path) -> Iterator[tuple[Server, Server]]:
+ 
+ def test_the_sync_sheet(two_apps: tuple[Server, Server], page) -> None:  # type: ignore[no-untyped-def]
+     alpha, _bravo = two_apps
+-    page.goto(alpha.url)
++    page.goto(alpha.url + "/#clipboard")
+     expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
+     page.click("#sync-open")
+     sheet = page.locator("#sync-dialog")
+@@ -79,7 +79,7 @@ def test_the_sheet_works_on_a_phone(two_apps: tuple[Server, Server], browser) ->
+     context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+     page = context.new_page()
+     try:
+-        page.goto(alpha.url)
++        page.goto(alpha.url + "/#clipboard")
+         expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
+         page.click("#sync-open")
+         expect(page.locator("#sync-enabled")).to_be_visible()
+@@ -92,7 +92,7 @@ def test_the_sheet_works_on_a_phone(two_apps: tuple[Server, Server], browser) ->
+ def test_adding_an_iphone(two_apps: tuple[Server, Server], page) -> None:  # type: ignore[no-untyped-def]
+     alpha, _ = two_apps
+     call(alpha, "PUT", "/api/sync/policy", {"enabled": True})
+-    page.goto(alpha.url)
++    page.goto(alpha.url + "/#clipboard")
+     expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
+     page.click("#sync-open")
+     page.fill("#sync-client-name", "Sam’s iPhone")
+@@ -121,7 +121,7 @@ def test_recently_says_who_didnt_take_a_clip(two_apps: tuple[Server, Server], pa
+     alpha, _bravo = two_apps
+     call(alpha, "PUT", "/api/sync/policy", {"enabled": True})
+     call(alpha, "POST", "/api/sync/send", {"text": "hello Bravo"})
+-    page.goto(alpha.url)
++    page.goto(alpha.url + "/#clipboard")
+     expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
+     page.click("#sync-open")
+     expect(page.locator("#sync-recent li").first).to_contain_text("Bravo didn’t take it")
+@@ -140,7 +140,7 @@ def test_an_old_copy_of_a_device_is_pointed_out(two_apps: tuple[Server, Server],
+         route.fulfill(json={**status, "devices": [*status["devices"], old]})
+ 
+     page.route("**/api/sync", with_old_copy)
+-    page.goto(alpha.url)
++    page.goto(alpha.url + "/#clipboard")
+     expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
+     page.click("#sync-open")
+     rows = page.locator("#sync-devices li", has_text="Bravo")
+diff --git a/tests/e2e/test_watch.py b/tests/e2e/test_watch.py
+index c82ca26..f332a66 100644
+--- a/tests/e2e/test_watch.py
++++ b/tests/e2e/test_watch.py
+@@ -54,7 +54,7 @@ def share(page, name: str) -> None:  # type: ignore[no-untyped-def]
+ 
+ 
+ def test_watch_streams_seeks_and_says_when_it_cant(mac: Server, page, second_page) -> None:  # type: ignore[no-untyped-def]
+-    page.goto(mac.url)
++    page.goto(mac.url + "/#recent")
+     for name in ("film.mkv", "clip.mp4", "broken.mkv"):
+         share(page, name)
+ 
+@@ -133,7 +133,7 @@ def test_choose_a_video_from_anywhere_preview_it_then_share(  # type: ignore[no-
+     gen = _start(tmp_path, name="Mac", owner=True, host="0.0.0.0")
+     server = next(gen)
+     try:
+-        page.goto(server.url)
++        page.goto(server.url + "/#watch")
+         visitor = second_page
+         visitor.goto(f"http://{lan_ip()}:{server.url.rsplit(':', 1)[1]}")
+ 

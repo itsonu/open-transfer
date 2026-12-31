@@ -1,0 +1,258 @@
+/* Open Transfer — the dock. One place on screen at a time.
+   Loaded after app.css. Locked design: docs/design/DESIGN-SYSTEM.md */
+
+:root {
+  --fill: #e9e9ed; /* quiet buttons, segmented track, avatars */
+  --mark: rgba(0, 0, 0, 0.08); /* pill behind the current place */
+  --dock-glass: rgba(255, 255, 255, 0.78);
+  --notice: #fff1de;
+  --r-tile: 24px;
+  --r-card: 20px;
+  --r-sheet: 28px;
+  --tap: 48px;
+  --dock-h: 64px;
+  --dock-gap: 18px;
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-move: 320ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fill: #2c2c2e;
+    --mark: rgba(255, 255, 255, 0.16);
+    --dock-glass: rgba(44, 44, 46, 0.76);
+    --notice: #33230c;
+  }
+}
+
+/* ----------------------------------------------------------------- places */
+
+/* Every section says which places it belongs to (data-in). The others are off screen. */
+body[data-place="send"] #main-view > [data-in]:not([data-in~="send"]),
+body[data-place="shelf"] #main-view > [data-in]:not([data-in~="shelf"]),
+body[data-place="watch"] #main-view > [data-in]:not([data-in~="watch"]),
+body[data-place="recent"] #main-view > [data-in]:not([data-in~="recent"]),
+body[data-place="clipboard"] #main-view > [data-in]:not([data-in~="clipboard"]) {
+  display: none;
+}
+
+/* ------------------------------------------------------------------- dock */
+
+.dock-wrap {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30; /* over the page, under the send bar (40) and toasts (60) */
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 max(14px, env(safe-area-inset-right)) calc(var(--dock-gap) + env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+.dock-wrap > * {
+  pointer-events: auto;
+}
+
+.dock,
+.dock-action {
+  height: var(--dock-h);
+  border-radius: var(--r-pill);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.16), 0 0 0 1px var(--separator);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+}
+
+.dock {
+  position: relative;
+  display: flex;
+  flex: 1;
+  padding: 5px;
+  background: var(--dock-glass);
+}
+
+.dock-item,
+.dock-action {
+  display: grid;
+  align-content: center;
+  justify-content: center;
+  justify-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: color var(--t-fast);
+}
+
+.dock-item {
+  position: relative; /* over the mark */
+  flex: 1 1 0;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+}
+
+.dock-item:hover {
+  text-decoration: none;
+}
+
+.dock-item[aria-current] {
+  color: var(--text); /* ink, not blue: blue is for the action */
+}
+
+.dock-action {
+  flex: none;
+  width: 78px;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--dock-glass);
+  color: var(--accent-text);
+}
+
+.dock-action[aria-current] {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.dock-item:active > *,
+.dock-action:active > * {
+  transform: scale(0.94);
+}
+
+.dock-item:focus-visible,
+.dock-action:focus-visible {
+  outline-offset: -4px;
+}
+
+/* The mark slides with a transition, so a second tap can turn it around midway. */
+.dock-mark {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 5px;
+  width: calc((100% - 10px) / 3);
+  border-radius: var(--r-pill);
+  background: var(--mark);
+  transition: transform var(--t-move) var(--spring), opacity var(--t-fast);
+}
+
+.dock[data-count="2"] .dock-mark {
+  width: calc((100% - 10px) / 2);
+}
+
+.dock[data-count="1"] .dock-mark {
+  width: calc(100% - 10px);
+}
+
+.dock[data-at="1"] .dock-mark {
+  transform: translateX(100%);
+}
+
+.dock[data-at="2"] .dock-mark {
+  transform: translateX(200%);
+}
+
+.dock[data-at="none"] .dock-mark {
+  opacity: 0; /* on Recent or Clipboard: no place is current */
+}
+
+/* The page scrolls under the dock and ends above it. */
+body.has-dock .app {
+  padding-bottom: calc(var(--dock-h) + 40px + env(safe-area-inset-bottom));
+}
+
+/* Files waiting to be sent: the send bar takes the dock's place. */
+body.has-send-bar .dock-wrap {
+  display: none;
+}
+
+/* The bottom belongs to the dock, so notes come from the top. */
+body.has-dock .toasts {
+  top: calc(64px + env(safe-area-inset-top));
+  bottom: auto;
+  flex-direction: column;
+}
+
+/* Quiet when fine: "Ready" is still announced, but not shown. */
+.connection[data-state="online"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.topbar .brand {
+  margin-right: auto;
+}
+
+@media (min-width: 600px) {
+  .dock {
+    flex: none;
+  }
+
+  .dock-item {
+    flex: none;
+    width: 124px;
+  }
+
+  .dock-item,
+  .dock-action {
+    grid-auto-flow: column;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+  }
+
+  .dock-action {
+    width: auto;
+    padding: 0 22px;
+  }
+}
+
+/* Short windows (a phone on its side): a slimmer bar. */
+@media (max-height: 480px) {
+  :root {
+    --dock-h: 52px;
+    --dock-gap: 8px;
+  }
+}
+
+/* TV remotes: the focused place has to be plain from the sofa. */
+@media (min-width: 1600px) and (hover: none) {
+  .dock-item:focus,
+  .dock-action:focus {
+    outline: 4px solid var(--text);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-mark,
+  .dock-item,
+  .dock-action {
+    transition: none;
+  }
+}
+
+/* Windows high contrast throws backgrounds away: draw the shape instead. */
+@media (forced-colors: active) {
+  .dock,
+  .dock-action {
+    border: 1px solid ButtonText;
+  }
+
+  .dock-item[aria-current] {
+    outline: 2px solid Highlight;
+    outline-offset: -4px;
+  }
+}
+
+@media print {
+  .dock-wrap {
+    display: none;
+  }
+}

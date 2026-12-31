@@ -172,6 +172,16 @@ function closePreview() {
   if (dialog.open) dialog.close();
 }
 
+/** Closing the preview goes back in history, a moment later. While that is on its way: a promise. */
+export let leaving = null;
+
+function stepBack() {
+  leaving = new Promise((done) => window.addEventListener("popstate", done, { once: true })).then(() => {
+    leaving = null;
+  });
+  history.back();
+}
+
 function setupPreview() {
   const dialog = $("#preview-dialog");
   $("#preview-close").addEventListener("click", closePreview);
@@ -191,7 +201,7 @@ function setupPreview() {
   dialog.addEventListener("close", () => {
     preview.controller?.abort();
     $("#preview-stage").replaceChildren(); // stop any video or audio
-    if (history.state?.preview) history.back();
+    if (history.state?.preview) stepBack();
     if (preview.trigger?.isConnected) preview.trigger.focus();
   });
 }

@@ -234,7 +234,7 @@ def test_device_grid_fits_phones_tablets_and_desktops(
         expect(pg.locator("#send-bar")).to_be_visible()
         pg.evaluate("window.scrollTo(0, document.scrollingElement.scrollHeight)")
         bar_top = pg.locator("#send-bar").bounding_box()["y"]
-        last = pg.locator("main .view:not([hidden]) > section:not([hidden])").last.bounding_box()
+        last = pg.locator("main .view:not([hidden]) > section:visible").last.bounding_box()
         assert last["y"] + last["height"] <= bar_top + 1, (last, bar_top)
         # Every send-bar button fits: the bar is fixed, so one past the edge doesn't scroll.
         for button in pg.locator("#send-bar button:visible").all():

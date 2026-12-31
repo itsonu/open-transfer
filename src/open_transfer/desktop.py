@@ -809,13 +809,18 @@ def _serve_background(config: Config, lock: InstanceLock, argv: Sequence[str]) -
             from open_transfer import menubar
 
             window_args = [a for a in argv if a != "--background"]
+
+            def cleanup() -> None:
+                stopper.stop(wait=5.0)
+                lock.release()
+
             actions = menubar.Actions(
                 open_window=lambda: background.spawn(*window_args),
                 pause=lambda: node.mesh.sync.pause(3600),
                 resume=node.mesh.sync.resume,
                 paused=node.mesh.sync.paused,
                 stop=stop,
-                cleanup=lambda: (stopper.stop(wait=5.0), lock.release()),
+                cleanup=cleanup,
             )
             if menubar.available() and menubar.run(actions):
                 return 0

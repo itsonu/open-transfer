@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_clipboard import pair_of_apps  # noqa: F401 - fixture
 from tests.e2e.test_devices_ui import tile
 from tests.e2e.test_ui import Server, sync_api
@@ -42,6 +43,7 @@ def test_activity_by_day_with_search_and_filters(
             "Delivered", timeout=10_000
         )
 
+    open_place(page, "recent")
     rows = page.locator("#history-list .history-row")
     expect(rows).to_have_count(2, timeout=10_000)
     expect(page.locator("#history-list .history-day").first).to_have_text("Today")
@@ -62,6 +64,7 @@ def test_activity_by_day_with_search_and_filters(
 
     # The receiver's activity shows it too, and survives a reload (it's kept on the device).
     second_page.reload()
+    open_place(second_page, "recent")
     received = second_page.locator("#history-list .history-row", has_text="alpha-notes.txt")
     expect(received).to_be_visible(timeout=10_000)
     expect(received).to_contain_text("From Alpha")
@@ -240,7 +243,7 @@ def test_activity_says_who_didnt_get_it_and_why(tmp_path: Path, page) -> None:  
     gen = _start(tmp_path, name="Mac", owner=True)
     server = next(gen)
     try:
-        page.goto(server.url)
+        page.goto(server.url + "/#recent")
         row = page.locator(".history-row", has_text="2 files")
         expect(row.locator(".history-dir")).to_have_text("Partly sent")
         expect(row.locator(".history-names")).to_have_text("Sunset.png, Boarding pass.pdf")
