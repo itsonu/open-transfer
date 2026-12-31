@@ -33,6 +33,7 @@ export function initNotifications() {
   if (!button) return;
   const update = () => {
     button.hidden = !supported() || window.OpenTransferAndroid?.notify || Notification.permission !== "default";
+    $("#notify-row").hidden = button.hidden;
   };
   update();
   button.addEventListener("click", async () => {

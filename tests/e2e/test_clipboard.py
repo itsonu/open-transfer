@@ -61,6 +61,23 @@ def paste_text(pg, text: str) -> None:  # type: ignore[no-untyped-def]
     )
 
 
+def choose_a_device(page) -> None:  # type: ignore[no-untyped-def]
+    """The Clipboard button shows once there's someone to send to."""
+    page.route("**/api/state*", _with_bravo)
+    expect(page.locator("#dropzone-clipboard")).to_be_hidden()
+    page.locator(".device-button", has_text="Bravo").click(timeout=10_000)
+
+
+def _with_bravo(route) -> None:  # type: ignore[no-untyped-def]
+    fresh = {k: v for k, v in route.request.headers.items() if k != "if-none-match"}
+    response = route.fetch(headers=fresh)
+    data = response.json()
+    bravo = {"id": "bravo", "name": "Bravo", "kind": "app", "form": "laptop", "platform": "macos"}
+    data["devices"].append({**bravo, "online": True, "paired": True, "reachable": True})
+    headers = {**response.headers, "etag": "with-bravo"}
+    route.fulfill(response=response, body=json.dumps(data), headers=headers)
+
+
 # --------------------------------------------------------------- privacy
 
 
@@ -127,6 +144,7 @@ def test_send_clipboard_stages_its_text(mac: Server, clip_page) -> None:  # type
     page.click("#send-clear")
     expect(page.locator("#send-bar")).to_be_hidden()
     page.evaluate("navigator.clipboard.writeText('Second thing')")
+    choose_a_device(page)
     page.locator("#dropzone-clipboard").click()
     expect(page.locator("#send-bar-files")).to_contain_text("Clipboard")
 
@@ -141,6 +159,7 @@ def test_the_android_app_reads_the_clipboard_itself(mac: Server, browser) -> Non
     )
     page.goto(mac.url)
     expect(page.locator("#main-view")).to_be_visible(timeout=10_000)
+    choose_a_device(page)
     page.locator("#dropzone-clipboard").click()
     expect(page.locator("#send-bar-files")).to_contain_text("Clipboard")
     expect(page.locator("#toasts")).not_to_contain_text("Allow clipboard access")
@@ -164,6 +183,7 @@ def test_the_android_app_sends_a_copied_image(mac: Server, browser) -> None:  # 
     )
     page.goto(mac.url)
     expect(page.locator("#main-view")).to_be_visible(timeout=10_000)
+    choose_a_device(page)
     page.locator("#dropzone-clipboard").click()
     files = page.locator("#send-bar-files")
     expect(files).to_contain_text(re.compile(r"Clipboard image .*\.png"))
@@ -179,6 +199,7 @@ def test_with_no_image_copied_the_android_app_sends_text(mac: Server, browser) -
     )
     page.goto(mac.url)
     expect(page.locator("#main-view")).to_be_visible(timeout=10_000)
+    choose_a_device(page)
     page.locator("#dropzone-clipboard").click()
     expect(page.locator("#send-bar-files")).to_contain_text("Clipboard")
     expect(page.locator("#send-bar-files")).not_to_contain_text("Clipboard image")

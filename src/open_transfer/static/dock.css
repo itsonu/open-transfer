@@ -175,21 +175,420 @@ body.has-dock .toasts {
   flex-direction: column;
 }
 
+/* ---------------------------------------------------------------- top bar */
+
+.topbar {
+  gap: 4px;
+  min-height: 60px;
+  padding-top: max(6px, env(safe-area-inset-top));
+  padding-bottom: 6px;
+}
+
+.topbar .brand,
+.place-title {
+  margin-right: auto;
+}
+
+.place-title {
+  overflow: hidden;
+  font: 650 28px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body:not([data-place="send"]) #connect-button,
+body.is-first-run #connect-button {
+  display: none; /* on first run the card has the one button */
+}
+
+/* ---------------------------------------------------------------- notices */
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-radius: var(--r-card);
+  background: var(--notice);
+  color: var(--text);
+  font-size: 15px;
+}
+
+.notice > :first-child {
+  flex: 1;
+}
+
+.notice .btn {
+  flex: none;
+  min-height: 44px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.connection {
+  width: min(660px, calc(100% - 2 * var(--gutter)));
+  margin: 16px auto 0;
+}
+
 /* Quiet when fine: "Ready" is still announced, but not shown. */
-.connection[data-state="online"] {
+.connection:not([data-state="offline"]) {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
 }
 
-.topbar .brand {
-  margin-right: auto;
+.connection:not([data-state="offline"]) .btn,
+.connection[data-state="offline"] ~ main .notice {
+  display: none; /* one problem at a time, this one first */
+}
+
+/* ------------------------------------------------------------------- send */
+
+main {
+  max-width: calc(660px + 2 * var(--gutter));
+}
+
+body[data-place="send"] #main-view {
+  gap: 24px;
+}
+
+.nearby .notice {
+  margin-bottom: 16px;
+}
+
+.device-grid[data-many] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nearby-empty .btn {
+  margin-bottom: 8px;
+}
+
+body.is-first-run #send-section {
+  display: none;
+}
+
+.send {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.send-cta {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.send-cta .btn {
+  min-height: var(--tap);
+  padding: 0 22px;
+  border-radius: var(--r-pill);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+@media (max-width: 359px) {
+  .send-cta .btn {
+    padding: 0 14px;
+  }
+
+  .send-cta .btn .icon {
+    display: none; /* the words fit, side by side */
+  }
+}
+
+#dropzone {
+  flex: 1;
+  max-width: 320px;
+}
+
+.send:not(.has-chosen):not(.is-shared) #dropzone-clipboard {
+  display: none; /* it needs someone to go to */
+}
+
+.send-bar-inner {
+  max-width: 660px;
+}
+
+.send-more {
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  background: var(--fill);
+  color: var(--text);
+}
+
+.send-for {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 4px;
+  min-height: 44px;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.send .drop-hint {
+  align-self: center;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.send.has-chosen #drop-tip,
+.send.is-shared #drop-tip {
+  display: none;
+}
+
+.send .list {
+  margin-top: 12px;
+}
+
+.send-bar-options:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--separator);
+}
+
+#send-options {
+  max-width: calc(100vw - 16px);
+}
+
+#send-options .menu-item {
+  width: 100%;
+  min-height: 44px;
+}
+
+/* ------------------------------------------------------------ this device */
+
+.sheet-panel {
+  width: min(430px, calc(100vw - 32px));
+  padding: 0 20px 20px;
+  border-radius: var(--r-sheet);
+  background: var(--bg);
+  text-align: left;
+}
+
+.sheet-panel h2 {
+  padding: 22px 48px 18px 0;
+}
+
+.sheet-panel h3 {
+  margin: 20px 4px 8px;
+  font-size: 15px;
+}
+
+.sheet-panel .sheet-close-form {
+  top: 14px;
+  right: 14px;
+}
+
+.sheet-panel .sheet-close {
+  width: 44px;
+  height: 44px;
+  background: var(--fill);
+}
+
+.sheet-panel .me-line {
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.sheet-panel .me-name {
+  min-height: 44px;
+}
+
+.sheet-panel .me-status::before {
+  flex: none;
+}
+
+.sheet-panel .me-status[data-tone="ok"]::before {
+  display: none; /* quiet when fine */
+}
+
+.sheet-panel .row {
+  width: 100%;
+  min-height: 56px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.sheet-panel .row + .row::before {
+  left: 50px;
+}
+
+.sheet-panel button.row,
+.switch-row {
+  cursor: pointer;
+}
+
+.sheet-panel .row > .icon {
+  flex: none;
+  color: var(--text-2);
+}
+
+.sheet-panel .row > .row-title {
+  flex: 1;
+}
+
+.sheet-panel .row .btn {
+  min-height: 44px;
+  background: var(--fill);
+  color: var(--text);
+}
+
+.sheet-panel .footer {
+  gap: 0 14px;
+  padding: 16px 0 0;
+}
+
+.sheet-panel .footer [aria-hidden] {
+  display: none; /* the dots between them: the lines wrap here */
+}
+
+.switch-row input {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  margin: 0;
+  border-radius: var(--r-pill);
+  background: var(--border);
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+
+.switch-row input::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform var(--t-fast) var(--spring);
+}
+
+.switch-row input:checked {
+  background: var(--success);
+}
+
+.switch-row input:checked::before {
+  transform: translateX(20px);
+}
+
+.drag-bar {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  #device-shortcuts {
+    display: none; /* no keyboard to press them on */
+  }
+}
+
+@media (max-width: 599px) {
+  .sheet-panel {
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - 24px);
+    margin: auto 0 0;
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+    border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  }
+
+  .drag-bar {
+    display: block;
+    width: 100px;
+    height: 24px;
+    margin: 0 auto -16px;
+    touch-action: none;
+  }
+
+  .drag-bar::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 5px;
+    margin: 0 auto;
+    border-radius: var(--r-pill);
+    background: var(--border);
+    transform: translateY(9px);
+  }
+
+  /* The send bar sits where the dock was. */
+  .send-bar {
+    padding: 0 14px calc(var(--dock-gap) + env(safe-area-inset-bottom));
+  }
+}
+
+/* A note shown over an open sheet. */
+.toasts[popover] {
+  right: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
 }
 
 @media (min-width: 600px) {
+  :root {
+    --dock-gap: 22px;
+    --gutter: 28px;
+  }
+
+  .place-title {
+    font-size: 16px;
+  }
+
+  .device-grid,
+  .device-grid[data-many] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .device-button {
+    padding: 34px 8px 24px;
+  }
+
+  .device-avatar {
+    width: 76px;
+    height: 76px;
+  }
+
+  .device-avatar > .icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .device-ring {
+    width: 86px;
+    height: 86px;
+  }
+
+  #dropzone {
+    flex: none;
+    min-width: 200px;
+  }
+
   .dock {
     flex: none;
   }
@@ -243,6 +642,24 @@ body.has-dock .toasts {
   .dock,
   .dock-action {
     border: 1px solid ButtonText;
+  }
+
+  .notice,
+  .switch-row input,
+  .device-button {
+    border: 1px solid ButtonText;
+  }
+
+  .device.is-selected .device-button {
+    border: 3px solid Highlight;
+  }
+
+  .switch-row input::before {
+    background: ButtonText;
+  }
+
+  .switch-row input:checked {
+    background: Highlight;
   }
 
   .dock-item[aria-current] {

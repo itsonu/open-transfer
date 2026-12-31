@@ -25,10 +25,15 @@ def test_a_fast_send_asks_the_other_device_and_the_toggle_is_for_one_send(
     mine.locator(".device", has_text="Bravo").wait_for()
     mine.set_input_files("#file-input", str(alpha.root / "film.bin"))
     fast = mine.get_by_label("Fast: send without encryption")
+    mine.click("#send-bar-more")
+    expect(mine.locator("#send-pick")).to_be_visible()
     expect(fast).to_be_hidden()  # nobody chosen yet
+    mine.keyboard.press("Escape")
     mine.locator(".device", has_text="Bravo").locator(".device-button").click()
+    mine.click("#send-bar-more")
     expect(fast).to_be_visible()
     fast.check()
+    mine.keyboard.press("Escape")
     mine.click("#send-go")
 
     expect(theirs.locator("#incoming-dialog")).to_be_visible()
@@ -43,4 +48,6 @@ def test_a_fast_send_asks_the_other_device_and_the_toggle_is_for_one_send(
 
     mine.set_input_files("#file-input", str(alpha.root / "film.bin"))
     mine.locator(".device", has_text="Bravo").locator(".device-button").click()
+    mine.click("#send-bar-more")
+    expect(fast).to_be_visible()
     expect(fast).not_to_be_checked()  # it was for that one send

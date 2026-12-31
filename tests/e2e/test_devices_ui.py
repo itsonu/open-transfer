@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from open_transfer import network
-from tests.e2e.places import open_place
+from tests.e2e.places import more_ways, open_place
 from tests.e2e.test_clipboard import call
 from tests.e2e.test_ui import Server, sync_api
 
@@ -45,10 +45,12 @@ def test_send_to_a_chosen_device_and_accept(
     sample.write_bytes(b"x" * 300_000)
     tile(page, "Bravo").locator(".device-button").click()
     expect(tile(page, "Bravo")).to_have_class(re.compile(r"\bis-selected\b"))
-    expect(page.locator("#send-bar-to")).to_have_text("To Bravo")
-    expect(page.locator("#send-go")).to_be_disabled()
+    expect(page.locator("#send-for-names")).to_have_text("For Bravo")
+    expect(page.locator("#send-bar")).to_be_hidden()  # a device alone only gets selected
+    expect(page.locator("#dock")).to_be_visible()
     page.set_input_files("#file-input", str(sample))
     expect(page.locator("#send-bar-files")).to_contain_text("Holiday photo.jpg")
+    expect(page.locator("#send-bar-to")).to_have_text("To Bravo")
     page.click("#send-go")
 
     expect(tile(page, "Bravo").locator(".device-sub")).to_have_text("Waiting…")
@@ -121,6 +123,8 @@ def test_sending_to_everyone_asks_first(devices: list[Server], page, tmp_path: P
     page.goto(alpha.url)
     expect(tile(page, "Bravo")).to_be_visible(timeout=10_000)
     expect(tile(page, "Charlie")).to_be_visible(timeout=10_000)
+    expect(page.locator("#select-all")).to_be_hidden()
+    tile(page, "Bravo").locator(".device-button").click()
     page.click("#select-all")
     sample = tmp_path / "all.txt"
     sample.write_bytes(b"everyone")
@@ -225,6 +229,7 @@ def test_pasting_into_the_show_code_tab_does_nothing(devices: list[Server], page
 def test_rename_this_device(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
     alpha = devices[0]
     page.goto(alpha.url)
+    page.click("#device-button")
     page.click("#me-name")
     page.fill("#rename-input", "Studio iMac")
     page.locator("#rename-form").get_by_role("button", name="Save").click()
@@ -297,9 +302,17 @@ def test_phone_browser_sends_through_the_app(devices: list[Server], browser, sec
         expect(phone.locator("#me-name-text")).to_have_text("Galaxy phone")
         expect(tile(phone, "Alpha")).to_be_visible()
         expect(tile(phone, "Bravo")).to_be_visible(timeout=10_000)
-        expect(tile(phone, "Bravo").locator(".device-more")).to_be_hidden()  # owner only
+        expect(tile(phone, "Bravo")).not_to_contain_text(
+            "Not paired"
+        )  # nothing a visitor can change
+        tile(phone, "Bravo").locator(".device-more").click()
+        expect(phone.get_by_role("menuitem")).to_have_text(
+            ["Send files", "Favourite"]
+        )  # pairing: owner only
+        phone.keyboard.press("Escape")
         second_page.goto(bravo.url)
         expect(tile(second_page, "Galaxy phone")).to_be_visible(timeout=15_000)
+        expect(tile(second_page, "Galaxy phone")).not_to_contain_text("Not paired")  # a browser
 
         tile(phone, "Bravo").locator(".device-button").click()
         phone.set_input_files(
@@ -400,7 +413,7 @@ def test_send_a_link_and_open_it_on_the_other_device(
     page.goto(alpha.url)
     second_page.goto(bravo.url)
     tile(page, "Bravo").locator(".device-button").click(timeout=10_000)
-    page.click("#send-text")
+    more_ways(page, "#send-text")
     page.fill("#text-input", "https://example.com/trip?id=42")
     page.click("#text-submit")
     expect(page.locator("#send-bar-files")).to_contain_text("Link example.com.txt")
@@ -417,7 +430,7 @@ def test_send_a_link_and_open_it_on_the_other_device(
 def test_a_note_keeps_the_note_name(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
     page.goto(devices[0].url)
     tile(page, "Bravo").locator(".device-button").click(timeout=10_000)
-    page.click("#send-text")
+    more_ways(page, "#send-text")
     page.fill("#text-input", "Gate code 4411, see https://example.com")
     page.click("#text-submit")
     # Named after its first words, so several notes don't all read "note-…".

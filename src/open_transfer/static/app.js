@@ -6,10 +6,11 @@
 import { $, addHistory, api, can, chunkLimits, copyText, formatBytes, forgetUpload, formatDuration, guessKind, h, icon, plural, pushSample, relativeTime, resumableId, setLockHandler, shouldChunk, sparklineSVG, stamp, state, toast, uploadParallel } from "./lib.js";
 import { initActivity } from "./activity.js";
 import { initClipboard, readClipboard } from "./clipboard.js";
+import { initDevice } from "./device.js";
 import { initSync } from "./sync.js";
 import { initNotifications } from "./notify.js";
 import { announceSelf, busy, confirmSensitive, fetchState, forgetDirectFile, initNearby, isDeviceMode, mesh, openAddDevice, stageFiles } from "./nearby.js";
-import { canShareFiles, copyImage, initMedia, isImage, isVideo, openMenu, openPreview, previewKind, shareFile, videoThumb } from "./media.js";
+import { canShareFiles, copyImage, initMedia, isImage, isVideo, openMenu, openPreview, openSheet, previewKind, shareFile, videoThumb } from "./media.js";
 import { initWatch, isShared, refreshWatch, renderWatch, toggleWatch } from "./watch.js";
 import { collectDropped, zipFiles, zipName } from "./zip.js";
 
@@ -106,11 +107,12 @@ function applyInfo(info) {
   const deviceMode = isDeviceMode();
   $("#send-section").hidden = !(can("send") || can("upload"));
   $("#empty-connect").hidden = false;
-  $("#drop-title-pointer").textContent = deviceMode ? "Drop files to send" : "Drop files to share";
-  $("#drop-title-touch").textContent = deviceMode ? "Send files" : "Share files";
+  $("#drop-title-pointer").textContent = deviceMode ? "Choose files" : "Choose files to share";
+  $("#drop-title-touch").textContent = deviceMode ? "Choose files" : "Share files";
+  $("#send-section").classList.toggle("is-shared", !deviceMode);
+  $("#send-folder").hidden = Boolean(nativeApp()); // ponytail: its file picker can't pick a folder yet
   const hints = [];
-  if (deviceMode) hints.push("Then choose who gets them — or drop files straight onto a device.");
-  else if (!info.auth.required) hints.push("Everyone on this network with the link can see shared files.");
+  if (!deviceMode && !info.auth.required) hints.push("Everyone on this network with the link can see shared files.");
   const max = info.limits?.max_upload_size;
   if (max) hints.push(`Up to ${formatBytes(max)} per file.`);
   $("#drop-hint").textContent = hints.join(" ");
@@ -198,7 +200,7 @@ function markOnline(online) {
     setConnection("online", state.info.owner ? "Ready" : `Connected to ${state.info.device}`);
     if (wasOffline) toast("Reconnected", { tone: "success", icon: "check" });
   } else {
-    setConnection("offline", "Reconnecting…");
+    setConnection("offline", `${state.info.owner ? "Open Transfer isn’t answering" : `Can’t reach ${state.info.device}`}. Reconnecting…`);
   }
 }
 
@@ -270,10 +272,9 @@ function showInbox() {
   renderFiles();
 }
 
-function buildFileRow(file) {
-  const href = urlFor(file);
-  const previewable = Boolean(previewKind(file));
-  const thumb = h("span", { class: `thumb${previewable ? " thumb-link" : ""}`, "aria-hidden": "true" }, icon(KIND_ICON[file.kind] || "file"));
+/** A file's picture: its thumbnail, a video's first frame, or an icon for its kind. */
+function fileThumb(file) {
+  const thumb = h("span", { class: "thumb", "aria-hidden": "true" }, icon(KIND_ICON[file.kind] || "file"));
   thumb.style.setProperty("--kind", `var(--k-${file.kind})`);
   if (THUMB_MIME.has(file.mime) && file.size <= THUMB_MAX_BYTES) {
     const img = h("img", { src: urlFor(file, true), alt: "", loading: "lazy", decoding: "async" });
@@ -283,6 +284,14 @@ function buildFileRow(file) {
   } else if (isVideo(file)) {
     thumb.append(videoThumb(urlFor(file, true), file) ?? "");
   }
+  return thumb;
+}
+
+function buildFileRow(file) {
+  const href = urlFor(file);
+  const previewable = Boolean(previewKind(file));
+  const thumb = fileThumb(file);
+  if (previewable) thumb.classList.add("thumb-link");
   if (previewable) thumb.addEventListener("click", () => showPreview(file, row.querySelector(".row-more")));
   const sub = h("span", { class: "row-sub" });
   if (file.direct) sub.dataset.direct = "1";
@@ -497,6 +506,37 @@ function updateRowTime(row) {
 
 function updateRelativeTimes() {
   for (const { el } of rows.values()) updateRowTime(el);
+  const latest = $("#latest .row");
+  if (latest) updateRowTime(latest);
+}
+
+/** On Send: the newest file that arrived, one tap from opening it. The rest are in Activity. */
+function renderLatest(files) {
+  const box = $("#latest");
+  const file = libraryMode() === "owner" && files.reduce((a, b) => (a && a.modified >= b.modified ? a : b), null);
+  box.hidden = !file;
+  const sig = file ? `${file.name}:${file.size}:${file.modified}` : "";
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  if (!file) return void box.replaceChildren();
+  const kind = previewKind(file);
+  const open = (event) => {
+    if (kind) openPreview([file], 0, { urlFor, trigger: event.currentTarget, otherWay });
+    else if (nativeApp()?.openFile) nativeApp().openFile(file.name);
+    else if (state.info.local_open && file.kind !== "app") localAction(file, "open");
+    else location.hash = "recent"; // nothing here opens it: show it in the list
+  };
+  const label = kind === "video" || kind === "audio" ? "Play" : "Open";
+  const row = h(
+    "div",
+    { class: "row" },
+    fileThumb(file),
+    h("span", { class: "row-main" }, h("span", { class: "row-title", title: file.name }, file.name), h("span", { class: "row-sub" })),
+    h("button", { class: "btn btn-tinted btn-small", type: "button", "aria-label": `${label} ${file.name}`, onclick: open }, label),
+  );
+  row._file = file;
+  updateRowTime(row);
+  box.replaceChildren(row);
 }
 
 function renderFiles() {
@@ -543,7 +583,7 @@ function renderFiles() {
   const total = all.reduce((sum, f) => sum + f.size, 0);
   $("#library-meta").textContent = all.length ? `${plural(all.length, "item")} · ${formatBytes(total)}` : "";
   $("#empty").hidden = all.length > 0;
-  $("#dropzone").classList.toggle("is-compact", all.length > 0);
+  renderLatest(all);
   list.hidden = visible.length === 0;
   list.classList.toggle("is-grid", view === "grid");
   const narrowed = Boolean(term) || filter !== "all";
@@ -1065,12 +1105,6 @@ function setupDropAndPaste() {
   });
 
   zone.addEventListener("click", () => input.click());
-  zone.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      input.click();
-    }
-  });
   input.addEventListener("change", () => {
     enqueueFiles(input.files);
     input.value = "";
@@ -1219,14 +1253,14 @@ function setupShortcuts() {
     if (!mod && !event.altKey && !typing) {
       if (event.key === "?") {
         event.preventDefault();
-        $("#shortcuts-dialog").showModal();
+        openSheet($("#shortcuts-dialog"));
       } else if (event.key === "/") {
         const search = [$("#search"), $("#history-search"), $("#clip-search")].find((el) => el && el.offsetParent);
         if (search) {
           event.preventDefault();
           search.focus();
         }
-      } else if (event.key === "Escape" && !$("#send-bar").hidden && $("#file-menu").hidden) {
+      } else if (event.key === "Escape" && (!$("#send-bar").hidden || $(".device.is-selected")) && $("#file-menu").hidden) {
         $("#send-clear").click(); // nothing chosen to send any more
       }
       return;
@@ -1265,10 +1299,7 @@ function setupShortcuts() {
     const button = $(id);
     if (!button) continue;
     button.hidden = !canRead;
-    button.addEventListener("click", (event) => {
-      event.stopPropagation(); // inside the drop zone: don't open the file picker too
-      sendClipboard();
-    });
+    button.addEventListener("click", sendClipboard);
   }
 }
 
@@ -1346,7 +1377,7 @@ function boot() {
       }
     },
   });
-  for (const button of [$("#connect-button"), $("#empty-connect")]) button.addEventListener("click", () => openAddDevice());
+  for (const button of [$("#connect-button"), $("#empty-connect"), $("#first-device")]) button.addEventListener("click", () => openAddDevice());
   setupPinForm();
   initActivity();
   $("#search").addEventListener("input", (event) => {
@@ -1366,10 +1397,12 @@ function boot() {
   initWatch({ requestPoll: () => poll(true) });
   initClipboard();
   initSync();
+  initDevice();
   initNotifications();
   $("#clear-transfers").addEventListener("click", () => {
     for (const t of [...state.transfers.values()]) if (t.state === "error") removeTransfer(t);
   });
+  $("#connection-retry").addEventListener("click", () => poll(true));
   $("#fatal-retry").addEventListener("click", () => {
     state.failures = 0;
     showView("main");

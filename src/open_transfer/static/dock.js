@@ -12,6 +12,7 @@
 
 import { $, h, icon, state } from "./lib.js";
 import { leaving } from "./media.js";
+import { isDeviceMode } from "./nearby.js";
 
 const PLACES = [
   { id: "send", label: "Send", icon: "swap", section: "#nearby" },
@@ -23,6 +24,9 @@ const EXTRAS = {
   recent: { section: "#library", button: "#recent-button" },
   clipboard: { section: "#clipboard-section", button: "#dock-clipboard" },
 };
+
+// The top bar says where you are.
+const TITLES = { send: "Send to", shelf: "Shelf", watch: "Watch", recent: "Activity", clipboard: "Clipboard" };
 
 const main = $("#main-view");
 const wrap = $("#dock");
@@ -71,6 +75,10 @@ function render() {
   document.body.classList.toggle("has-dock", !hide);
   $("#dock-clipboard").hidden = !clipboard;
   $("#recent-button").hidden = main.hidden || !owner;
+  $("#device-button").hidden = main.hidden;
+  $(".brand").hidden = !main.hidden; // the lock and error pages say whose app this is; a place says its name
+  $("#place-title").hidden = main.hidden;
+  $("#place-title").textContent = current() === "send" && !isDeviceMode() ? "Share files" : TITLES[current()];
 
   const ids = shown.map((p) => p.id).join();
   if (bar.dataset.ids !== ids) {

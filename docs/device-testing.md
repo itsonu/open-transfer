@@ -125,12 +125,12 @@ Copy the tables into an issue and fill in ✅ / ❌ (+ a note or screenshot for 
 
 | # | Check | Win | Mac | Phone | Tab |
 |---|-------|-----|-----|-------|-----|
-| 1.1 | Each device lists every other one under **Nearby devices** within ~5 s | | | | |
+| 1.1 | Each device lists every other one on **Send** within ~5 s | | | | |
 | 1.2 | Names, icons (computer / phone / tablet) and platforms are right | | | | |
-| 1.3 | Rename a device (✎ next to its name) → others show the new name within ~10 s | | | | |
-| 1.4 | Close the app on one device → it disappears (or shows *Not nearby* if paired) on the others | | | | |
+| 1.3 | Rename a device (**This device**, the sliders at the top → ✎ next to its name) → others show the new name within ~10 s | | | | |
+| 1.4 | Close the app on one device → it disappears (or shows *Asleep* if paired) on the others | | | | |
 | 1.5 | Reopen it → it comes back without restarting the others | | | | |
-| 1.6 | ⋯ on a paired device → **Remove pairing** → the other device says “… unpaired this device”; ⋯ → **Pair…** pairs again | | | | |
+| 1.6 | ⋯ on a paired device (or **This device → Paired devices**) → **Remove pairing** → the other device says “… unpaired this device”; ⋯ → **Pair…** pairs again | | | | |
 
 ## 2. Pairing (QR and code)
 
@@ -140,7 +140,7 @@ Copy the tables into an issue and fill in ✅ / ❌ (+ a note or screenshot for 
 | 2.2 | On the phone app: **Add device → Enter a code** → type the PC's code → *Paired with …* on both | |
 | 2.3 | On the tablet app: **Add device → Scan its QR code** → scan the Mac's QR → paired | |
 | 2.4 | A wrong code is refused; 5 wrong codes in a minute are rate-limited | |
-| 2.5 | Paired devices show the 🔗 badge; sending between them doesn't ask to accept | |
+| 2.5 | An unpaired device says *Not paired*, a paired one doesn't; sending between them doesn't ask to accept | |
 | 2.6 | Pair the other way round (start from the phone, enter the code on the PC) | |
 
 ## 3. Transfers — every direction
@@ -321,7 +321,7 @@ Automated in CI with real app processes; these check the real windows, apps and 
 2. Firewall: Windows → allow *Open Transfer* on **Private** networks; macOS →
    System Settings → Privacy & Security → **Local Network**. A Windows PC whose
    Wi‑Fi is set to **Public** can be *seen* by others but not *reached* — its
-   own app now says so under its name, and the others show it as **Can’t
+   own app now says so at the top of Send, and the others show it as **Can’t
    connect**. Fix: Settings → Network & internet → Wi‑Fi → your network →
    **Private network**. Until then, pair *from* the PC (enter the other
    device's code there).
@@ -329,7 +329,7 @@ Automated in CI with real app processes; these check the real windows, apps and 
    answer `{"ok": true…}`; a timeout means the PC's firewall is blocking it.
 3. Pair with **Add device → Enter a code → Not found? Enter its address** using
    the address shown on the other device — this bypasses discovery.
-4. The same device shown several times ("Not nearby")? Each was a pairing with an
+4. The same device shown several times ("Asleep")? Each was a pairing with an
    identity it no longer has — on Android, installing an APK signed with a
    different key wipes the app. Pair again once: the old ones are removed.
    CI builds without the release-key secrets are signed with a new key each

@@ -463,6 +463,12 @@ export function toast(message, { tone = "info", icon: iconName, action, duration
       ),
   );
   host.append(el);
+  if (host.showPopover && document.querySelector("dialog[open]")) {
+    // Over the sheet, not behind it. (Older browsers: behind it, as before.)
+    if (host.popover) host.hidePopover();
+    host.popover = "manual";
+    host.showPopover();
+  }
   const arm = () => {
     timer = setTimeout(close, duration);
   };

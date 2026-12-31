@@ -47,6 +47,8 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     )
     device.locator(".device-button").click()
     yield "the send bar", "#send-bar"
+    page.click("#send-bar-more")
+    yield "more ways to send", "#send-options"
     page.click("#send-text")
     yield "the text dialog", "#text-dialog"
     page.keyboard.press("Escape")
@@ -58,6 +60,9 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     other.locator("#incoming-accept").click()
     page.get_by_role("button", name="Dismiss 2 files").wait_for()
     yield "a finished transfer", "body"
+    page.click("#device-button")
+    yield "this device", "#device-dialog"
+    page.keyboard.press("Escape")
     page.click("#connect-button")
     yield "the add-device sheet", "#connect-dialog"
     page.locator("#connect-tabs [data-tab=enter]").click()

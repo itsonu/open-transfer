@@ -260,45 +260,6 @@ button {
   height: 28px;
 }
 
-.connection {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-left: auto;
-  min-width: 0;
-  color: var(--text-2);
-  font-size: 13px;
-}
-
-.connection-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.connection-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--text-3);
-  transition: background var(--t-med) var(--ease-out);
-}
-
-.connection[data-state="online"] .connection-dot {
-  background: var(--success);
-  box-shadow: 0 0 0 3px var(--success-soft);
-}
-
-.connection[data-state="offline"] {
-  color: var(--warning);
-}
-
-.connection[data-state="offline"] .connection-dot {
-  background: var(--warning);
-  animation: pulse 1.4s ease-in-out infinite;
-}
-
 main {
   flex: 1;
   width: 100%;
@@ -323,7 +284,7 @@ main {
   align-items: center;
   gap: 6px;
   padding: 20px var(--gutter) max(24px, env(safe-area-inset-bottom));
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 12px;
 }
 
@@ -489,159 +450,9 @@ main {
   color: var(--danger);
 }
 
-.link-like {
-  color: var(--accent);
-  font-weight: 500;
-}
-
-/* -------------------------------------------------------------- dropzone */
-
-.dropzone {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 44px 24px 36px;
-  border: 1.5px dashed var(--border);
-  border-radius: var(--r-xl);
-  background: var(--surface);
-  text-align: center;
-  cursor: pointer;
-  transition:
-    border-color var(--t-med) var(--ease-out),
-    background-color var(--t-med) var(--ease-out),
-    transform var(--t-med) var(--ease-spring),
-    box-shadow var(--t-med) var(--ease-out);
-}
-
-.dropzone:hover {
-  border-color: var(--accent);
-  box-shadow: var(--shadow-2);
-}
-
-.dropzone:hover .dropzone.is-compact {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  column-gap: 16px;
-  row-gap: 0;
-  padding: 18px 22px;
-  text-align: left;
-}
-
-.dropzone.is-compact .drop-icon {
-  grid-row: span 3;
-  width: 48px;
-  height: 48px;
-  margin: 0;
-}
-
-.dropzone.is-compact .drop-icon .icon {
-  width: 24px;
-  height: 24px;
-}
-
-.dropzone.is-compact .drop-title {
-  font-size: 17px;
-}
-
-.dropzone.is-compact .drop-sub {
-  font-size: 14px;
-}
-
-.dropzone.is-compact .drop-hint {
-  max-width: none;
-  margin-top: 2px;
-  font-size: 12px;
-}
-
-.drop-icon {
-  transform: translateY(-3px);
-}
-
-.dropzone:active {
-  transform: scale(0.99);
-}
-
-.dropzone.is-over {
-  border-color: var(--accent);
-  border-style: solid;
-  background: var(--accent-soft);
-  transform: scale(1.01);
-}
-
-.dropzone.is-compact {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  column-gap: 16px;
-  row-gap: 0;
-  padding: 18px 22px;
-  text-align: left;
-}
-
-.dropzone.is-compact > :not(.drop-icon) {
-  grid-column: 2; /* title, link, clipboard, hint: always beside the icon */
-  justify-self: start; /* the clipboard button hugs its label */
-}
-
-.dropzone.is-compact .drop-icon {
-  grid-row: 1 / span 4;
-  width: 48px;
-  height: 48px;
-  margin: 0;
-}
-
-.dropzone.is-compact .drop-icon .icon {
-  width: 24px;
-  height: 24px;
-}
-
-.dropzone.is-compact .drop-title {
-  font-size: 17px;
-}
-
-.dropzone.is-compact .drop-sub {
-  font-size: 14px;
-}
-
-.dropzone.is-compact .drop-hint {
-  max-width: none;
-  margin-top: 2px;
-  font-size: 12px;
-}
-
-.drop-icon {
-  display: grid;
-  place-items: center;
-  width: 64px;
-  height: 64px;
-  margin-bottom: 10px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
-  transition: transform var(--t-med) var(--ease-spring);
-}
-
-.drop-icon .icon {
-  width: 30px;
-  height: 30px;
-  stroke-width: 2;
-}
-
-.drop-title {
-  font-size: 24px;
-  line-height: 1.2;
-}
-
-.drop-sub {
-  font-size: 15px;
-  color: var(--text-2);
-}
+/* ------------------------------------------------------- choosing files */
 
 .drop-hint {
-  max-width: 420px;
-  margin-top: 12px;
   color: var(--text-3);
   font-size: 13px;
 }
@@ -1341,15 +1152,6 @@ a.row-title:hover {
 
 /* ------------------------------------------------------- nearby devices */
 
-.nearby {
-  margin-bottom: 22px;
-}
-
-.nearby .section-tools {
-  width: auto;
-  margin-left: auto;
-}
-
 .device[data-tone="success"] .ring-value {
   stroke: var(--success);
 }
@@ -1447,7 +1249,7 @@ a.row-title:hover {
 
 .device-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin: 0;
   padding: 0;
@@ -1470,9 +1272,9 @@ a.row-title:hover {
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: 18px 8px 14px;
+  padding: 24px 8px 16px;
   border: 0;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-tile);
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-1);
@@ -1497,7 +1299,7 @@ a.row-title:hover {
 }
 
 .device.is-selected .device-button {
-  box-shadow: 0 0 0 2px var(--accent), var(--shadow-1);
+  box-shadow: 0 0 0 2.5px var(--accent);
 }
 
 .device.is-drop-target .device-button,
@@ -1512,7 +1314,7 @@ body.is-dragging .device[data-online="1"] .device-button {
 }
 
 .device.is-offline .device-button {
-  opacity: 0.55;
+  opacity: 0.45;
 }
 
 .device-avatar {
@@ -1607,7 +1409,7 @@ body.is-dragging .device[data-online="1"] .device-button {
   display: -webkit-box;
   max-width: 100%;
   overflow: hidden;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.25;
   text-align: center;
@@ -1620,7 +1422,7 @@ body.is-dragging .device[data-online="1"] .device-button {
   max-width: 100%;
   overflow: hidden;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1635,95 +1437,28 @@ body.is-dragging .device[data-online="1"] .device-button {
   font-weight: 500;
 }
 
+.device-sub[data-tone="warning"] {
+  color: var(--warning);
+  white-space: normal; /* never cut off, even three to a row on a small phone */
+}
+
 .device-sub[data-tone="danger"] {
   color: var(--danger);
 }
 
-.device-badge {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  display: none;
-  color: var(--accent);
-  pointer-events: none;
-}
-
-.device-badge .icon {
-  width: 15px;
-  height: 15px;
-}
-
-.device.is-paired .device-badge {
-  display: block;
-}
-
-/* Favorite star, quick send and the "drop here" hint on a tile. */
-.device-fav,
-.device-quick,
+/* What you can do with it: the corner of the tile, over the button, so it never selects. */
 .device-more {
   position: absolute;
-  top: 6px;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
+  top: 2px;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  color: var(--text-2);
 }
 
-.device-fav .icon,
-.device-quick .icon,
 .device-more .icon {
-  width: 17px;
-  height: 17px;
-}
-
-.device-fav {
-  left: 6px;
-  color: var(--text-2);
-  opacity: 0;
-  transition:
-    opacity var(--t-fast) var(--ease-out),
-    color var(--t-fast) var(--ease-out);
-}
-
-.device:hover .device-fav,
-.device:focus-within .device-fav,
-.device.is-favorite .device-fav,
-.device:hover .device-more,
-.device:focus-within .device-more,
-.device-more[aria-expanded="true"] {
-  opacity: 1;
-}
-
-/* The owner's ⋯ menu (remove pairing, pair): bottom corner, shown like the star;
-   its tile keeps the status line clear of it. */
-.device.has-menu .device-button {
-  padding-bottom: 34px;
-}
-
-.device-more {
-  top: auto;
-  right: 6px;
-  bottom: 6px;
-  color: var(--text-2);
-  opacity: 0;
-  transition: opacity var(--t-fast) var(--ease-out);
-}
-
-.device.is-favorite .device-fav {
-  color: var(--warning);
-}
-
-.device.is-favorite .device-fav .icon {
-  fill: currentColor;
-}
-
-.device-quick {
-  right: 6px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.device.is-favorite:not(.is-offline) .device-badge {
-  right: 44px;
+  width: 18px;
+  height: 18px;
 }
 
 .device-drop-hint {
@@ -1788,26 +1523,6 @@ body.is-dragging .everyone-target[data-ready="1"] {
   opacity: 0.85;
 }
 
-/* Touch screens have no hover: show the star, and leave room for it. */
-@media (pointer: coarse) {
-  .device-fav,
-  .device-more {
-    opacity: 1;
-  }
-
-  .device-grid .device-button {
-    padding-top: 26px;
-  }
-}
-
-/* Tablets (iPad, Galaxy Tab): bigger tiles, easy to hit with a thumb. */
-@media (pointer: coarse) and (min-width: 700px) {
-  .device-grid {
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-    gap: 14px;
-  }
-}
-
 .nearby-empty {
   padding: 30px 24px 26px;
   text-align: center;
@@ -1865,11 +1580,6 @@ body.is-dragging .everyone-target[data-ready="1"] {
     opacity: 0;
     transform: scale(1.2);
   }
-}
-
-body.is-dragging .dropzone {
-  border-color: var(--accent);
-  background: var(--accent-soft);
 }
 
 /* ------------------------------------------------------------- send bar */
@@ -2608,20 +2318,6 @@ body.has-send-bar .toasts {
     display: none;
   }
 
-  .connection {
-    margin-left: 0;
-    flex: 1;
-  }
-
-  .device-grid {
-    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-    gap: 10px;
-  }
-
-  .device-button {
-    padding: 14px 6px 12px;
-  }
-
   .send-bar-inner {
     padding: 12px;
   }
@@ -2639,33 +2335,13 @@ body.has-send-bar .toasts {
     margin-left: 0;
   }
 
-  #download-all span,
-  #send-folder span,
-  #send-text span,
-  #send-clipboard span,
-  #send-pick span {
+  #download-all span {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip: rect(0 0 0 0);
     white-space: nowrap;
-  }
-
-  #send-pick,
-  #send-folder,
-  #send-text,
-  #send-clipboard {
-    min-height: 44px;
-    padding: 0 12px;
-  }
-
-  .dropzone {
-    padding: 32px 20px 28px;
-  }
-
-  .drop-title {
-    font-size: 21px;
   }
 
   .section-head {
@@ -3176,10 +2852,6 @@ body.has-send-bar .toasts {
 
 /* ---------------------------------------------------------- clipboard (phase C) */
 
-.drop-clipboard {
-  margin-top: 6px;
-}
-
 .clip-bar {
   display: flex;
   flex-wrap: wrap;
@@ -3601,8 +3273,8 @@ body.has-send-bar .toasts {
 /* Connection quality: a dot on the device's avatar. */
 .device-signal {
   position: absolute;
-  top: 70px;
-  left: calc(50% - 34px);
+  bottom: 6%;
+  left: 6%;
   width: 10px;
   height: 10px;
   border: 2px solid var(--surface);
@@ -3830,7 +3502,6 @@ kbd {
   .view-toggle .icon-btn,
   .list.is-grid .row-actions .icon-btn,
   .sheet-close,
-  .device-fav,
   .device-more {
     width: 44px;
     height: 44px;

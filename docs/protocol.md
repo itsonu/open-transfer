@@ -68,7 +68,7 @@ on a device that *is* the hotspot, the hotspot address is often on neither.
 Mobile-data, VPN and container interfaces are left out.
 
 An app is *nearby* while it was heard from in the last 15 s; unpaired apps are
-forgotten after 2 minutes, paired ones stay listed as "Not nearby".
+forgotten after 2 minutes, paired ones stay listed as "Asleep".
 
 ## 2. App ↔ app HTTP API
 

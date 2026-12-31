@@ -81,10 +81,7 @@ export function openPreview(files, index, { urlFor, trigger = document.activeEle
   Object.assign(preview, { files, index, urlFor, trigger, otherWay, start: true });
   const dialog = $("#preview-dialog");
   showPreview();
-  if (!dialog.open) {
-    dialog.showModal();
-    history.pushState({ preview: true }, ""); // a phone's Back closes it, not the app
-  }
+  openSheet(dialog);
   requestAnimationFrame(() => $("#preview-close").focus());
 }
 
@@ -172,7 +169,10 @@ function closePreview() {
   if (dialog.open) dialog.close();
 }
 
-/** Closing the preview goes back in history, a moment later. While that is on its way: a promise. */
+// Dialogs that Back closes, the topmost last. Opening one adds a step to the page's history.
+const sheets = [];
+
+/** Closing one takes its step back, a moment later. While that is on its way: a promise. */
 export let leaving = null;
 
 function stepBack() {
@@ -181,6 +181,30 @@ function stepBack() {
   });
   history.back();
 }
+
+/** Show ``dialog`` over the page; a phone's Back closes it (the topmost first), not the app. */
+export function openSheet(dialog) {
+  if (dialog.open) return;
+  if (leaving) return void leaving.then(() => openSheet(dialog)); // or that late step back would close this one
+  dialog.showModal();
+  if (sheets.includes(dialog)) return; // reopened before its "close" arrived: it still has its step
+  sheets.push(dialog);
+  history.pushState({ sheet: dialog.id }, "");
+  if (dialog.dataset.sheet) return;
+  dialog.dataset.sheet = "1";
+  dialog.addEventListener("close", () => {
+    const at = sheets.indexOf(dialog);
+    if (at < 0 || dialog.open) return; // Back closed it, step and all; or it's open again
+    sheets.splice(at, 1);
+    const back = () => history.state?.sheet === dialog.id && stepBack();
+    if (leaving) leaving.then(back);
+    else back();
+  });
+}
+
+window.addEventListener("popstate", () => {
+  while (sheets.length && sheets.at(-1).id !== history.state?.sheet) sheets.pop().close();
+});
 
 function setupPreview() {
   const dialog = $("#preview-dialog");
@@ -197,11 +221,9 @@ function setupPreview() {
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog || event.target.id === "preview-stage") closePreview();
   });
-  window.addEventListener("popstate", () => history.state?.preview || closePreview());
   dialog.addEventListener("close", () => {
     preview.controller?.abort();
     $("#preview-stage").replaceChildren(); // stop any video or audio
-    if (history.state?.preview) stepBack();
     if (preview.trigger?.isConnected) preview.trigger.focus();
   });
 }
@@ -238,6 +260,14 @@ export function openMenu(items, { at, opener = at, label = "File actions" } = {}
     ),
   );
   el.hidden = false;
+  placeMenu(el, at);
+  if (menu.opener) menu.opener.setAttribute("aria-expanded", "true");
+  menu.scrollY = scrollY;
+  el.querySelector("[role=menuitem]")?.focus();
+}
+
+/** Put a menu under ``at`` (an element, or ``{ x, y }``), or over it when there's no room. */
+export function placeMenu(el, at) {
   const box = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
   const width = el.offsetWidth;
   const height = el.offsetHeight;
@@ -246,9 +276,6 @@ export function openMenu(items, { at, opener = at, label = "File actions" } = {}
   const top = below + height > innerHeight - 8 ? Math.max(8, box.top - height - 4) : below;
   el.style.left = `${left}px`;
   el.style.top = `${top}px`;
-  if (menu.opener) menu.opener.setAttribute("aria-expanded", "true");
-  menu.scrollY = scrollY;
-  el.querySelector("[role=menuitem]")?.focus();
 }
 
 function closeMenu(restoreFocus = true) {

@@ -3,6 +3,7 @@ gallery view and each file's quick actions."""
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import struct
@@ -252,26 +253,29 @@ def test_quick_actions_menu_by_mouse_and_keyboard(mac: Server, browser) -> None:
 # ------------------------------------------------------------------- layout
 
 
-def test_compact_drop_zone_keeps_its_text_in_one_column(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
-    """With files listed the drop zone is one row: icon, then title, link, clipboard and hint."""
-    page.set_viewport_size({"width": 1280, "height": 900})
+def test_choosing_files_is_one_row_that_fits(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
+    """Choose files, Clipboard and "…" stay side by side, even on the narrowest phone.
+    (Was the compact drop zone's alignment: the dashed card is gone.)"""
+    page.add_init_script("window.OpenTransferAndroid = { readClipboard: () => 'hi' };")
     page.goto(mac.url)
-    zone = page.locator("#dropzone")
-    expect(zone).to_have_class(re.compile(r"\bis-compact\b"), timeout=10_000)
-    expect(page.locator("#dropzone-clipboard")).to_be_visible()
-    page.evaluate("document.querySelector('#drop-hint').textContent = 'Then choose who gets them.'")
-    icon = page.locator(".drop-icon").bounding_box()
-    lefts = {
-        sel: page.locator(sel).bounding_box()["x"]  # type: ignore[index]
-        for sel in ("#drop-title", ".drop-sub", "#dropzone-clipboard", "#drop-hint")
-    }
-    assert icon is not None
-    for sel, x in lefts.items():
-        assert icon["x"] + icon["width"] <= x <= icon["x"] + icon["width"] + 24, (sel, icon, x)
-    # The clipboard button hugs its label instead of stretching and centring it.
-    glyph = page.locator("#dropzone-clipboard .icon").bounding_box()
-    assert glyph is not None
-    assert glyph["x"] - lefts["#drop-title"] <= 24, (glyph, lefts["#drop-title"])
+    expect(page.locator("#first-device")).to_be_visible(timeout=10_000)
+    for width in (320, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.evaluate(
+            "document.body.classList.remove('is-first-run');"
+            "document.querySelector('#send-section').classList.add('has-chosen')"
+        )
+        # All in one go: the page may still be sliding in.
+        boxes = page.evaluate(
+            "['#dropzone', '#dropzone-clipboard', '#send-more']"
+            ".map((s) => document.querySelector(s).getBoundingClientRect().toJSON())"
+        )
+        assert all(b["width"] for b in boxes), boxes
+        assert len({round(b["y"] + b["height"] / 2) for b in boxes}) == 1, boxes
+        for left, right in itertools.pairwise(boxes):
+            assert left["x"] + left["width"] <= right["x"], boxes
+        assert boxes[0]["x"] >= 0, boxes
+        assert boxes[-1]["x"] + boxes[-1]["width"] <= width, boxes
 
 
 def test_the_android_app_shares_a_received_file_to_other_apps(mac: Server, page) -> None:  # type: ignore[no-untyped-def]

@@ -5,7 +5,7 @@
 import { DIRECT_MAX_BYTES, directSupported, handleSignals, sendDirect } from "./direct.js";
 import { $, ApiError, addHistory, api, copyText, deliveredBytes, formatBytes, formatDuration, guessKind, h, icon, looksSensitive, newUploadId, plural, pushSample, SENSITIVE_REASONS, shouldChunk, sparklineSVG, state, toast, uploadParallel } from "./lib.js";
 import { saveThumb } from "./activity.js";
-import { isImage, isVideo, makeThumb, openMenu, openPreview, videoThumb } from "./media.js";
+import { isImage, isVideo, makeThumb, openMenu, openPreview, openSheet, placeMenu, videoThumb } from "./media.js";
 import { notify } from "./notify.js";
 import { collectDropped, zipFiles, zipName } from "./zip.js";
 
@@ -198,7 +198,7 @@ export function forgetDirectFile(name) {
 
 // -------------------------------------------------------------- this device
 
-function deviceIcon(d) {
+export function deviceIcon(d) {
   if (d.kind === "browser" && d.form === "computer") return "globe";
   if (d.form === "phone") return "phone";
   if (d.form === "tablet") return "tablet";
@@ -219,49 +219,67 @@ function renderMe() {
   const { me, discovery, host } = mesh.data;
   $("#me-name-text").textContent = me.name;
   $("#me-icon").replaceChildren(icon(deviceIcon({ ...me, kind: me.kind === "owner" ? "app" : "browser" })));
-  const status = $("#me-status");
-  $("#me-allow").hidden = true;
   const network = mesh.data.network || {};
   const cantReach = network.unreachable_by || [];
   // Only a guess: a device that does reach us proves this PC's firewall lets it in.
   const blocked = network.reachable_by ? [] : network.public || [];
   const locked = mesh.data.keys?.locked || [];
   const dropped = mesh.data.keys?.unpaired_by || [];
-  if (me.kind === "owner" && dropped.length) {
-    status.textContent = `${dropped.join(", ")} unpaired this device. Pair again to send to ${dropped.length > 1 ? "them" : "it"}.`;
-    status.dataset.tone = "warn";
-  } else if (me.kind === "owner" && locked.length) {
+  const pairAgain = { label: "Pair again", run: () => openAddDevice({ tab: "enter" }) };
+  const more = { label: "How to fix", run: () => openSheet($("#device-dialog")) };
+  let text;
+  let short = ""; // what's wrong in one sentence, on Send; the rest is in This device
+  let fix = more;
+  let allow = false;
+  if (me.kind !== "owner") {
+    // This page's own hop to its app: TLS with --https, else plain HTTP (unless on this machine).
+    const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+    const hop = location.protocol === "https:" ? " · encrypted (HTTPS)" : local ? "" : " · not encrypted";
+    text = (me.paired ? `Paired with ${host.name}` : `Connected through ${host.name}`) + hop;
+  } else if (dropped.length) {
+    short = `${dropped.join(", ")} unpaired this device.`;
+    text = `${short} Pair again to send to ${dropped.length > 1 ? "them" : "it"}.`;
+    fix = pairAgain;
+  } else if (locked.length) {
     // Their keys are kept, sealed, until the system keystore gives the vault key back.
-    status.textContent = `Couldn’t unlock the pairing with ${locked.join(", ")} (the system keychain didn’t give its key back). Pair again to send to ${locked.length > 1 ? "them" : "it"}.`;
-    status.dataset.tone = "warn";
-  } else if (me.kind === "owner" && cantReach.length) {
+    short = `Couldn’t unlock the pairing with ${locked.join(", ")}.`;
+    text = `Couldn’t unlock the pairing with ${locked.join(", ")} (the system keychain didn’t give its key back). Pair again to send to ${locked.length > 1 ? "them" : "it"}.`;
+    fix = pairAgain;
+  } else if (cantReach.length) {
     // Told by the devices themselves (they hear us, but can't connect).
     const kind = network.public?.length ? "Public" : "Private";
     const blocks = network.blocking_rules || [];
     // Block beats Allow: name the rule (left by a cancelled Windows prompt) and say the button removes it.
-    const fix = blocks.length
+    const how = blocks.length
       ? ` A Windows Firewall rule (“${blocks[0]}”) blocks Open Transfer.`
       : me.platform === "windows"
         ? ` In Windows Security → Firewall, allow Open Transfer on ${kind} networks.`
         : "";
-    status.textContent = `${cantReach.join(", ")} can’t reach this device — usually its firewall.${fix}`;
-    status.dataset.tone = "warn";
-    $("#me-allow").hidden = !network.can_allow;
+    short = `${cantReach.join(", ")} can’t reach this device.`;
+    text = `${cantReach.join(", ")} can’t reach this device — usually its firewall.${how}`;
+    allow = Boolean(network.can_allow);
     $("#me-allow").textContent = blocks.length ? "Remove the block and allow" : "Allow on this network";
-  } else if (me.kind === "owner" && blocked.length) {
+    if (allow) fix = { label: $("#me-allow").textContent, run: allowOnThisNetwork };
+  } else if (blocked.length) {
     // Windows Firewall keeps everyone out on a "Public" network, whatever the app allows.
-    status.textContent = `Other devices may not reach this PC: Windows treats “${blocked[0]}” as a Public network. Set it to Private, and allow Open Transfer on Private networks.`;
-    status.dataset.tone = "warn";
-  } else if (me.kind === "owner") {
-    status.textContent = discovery ? "Visible to nearby devices" : "Not visible to nearby devices — add them by code or address";
-    status.dataset.tone = discovery ? "ok" : "warn";
+    short = "Other devices may not reach this PC.";
+    text = `Other devices may not reach this PC: Windows treats “${blocked[0]}” as a Public network. Set it to Private, and allow Open Transfer on Private networks.`;
+  } else if (discovery) {
+    text = "Visible to nearby devices";
   } else {
-    // This page's own hop to its app: TLS with --https, else plain HTTP (unless on this machine).
-    const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-    const hop = location.protocol === "https:" ? " · encrypted (HTTPS)" : local ? "" : " · not encrypted";
-    status.textContent = (me.paired ? `Paired with ${host.name}` : `Connected through ${host.name}`) + hop;
-    status.dataset.tone = "ok";
+    short = "Not visible to nearby devices.";
+    text = "Not visible to nearby devices — add them by code or address";
+    fix = { label: "Add device", run: () => openAddDevice() };
   }
+  const status = $("#me-status");
+  status.textContent = text;
+  status.dataset.tone = short ? "warn" : "ok";
+  $("#me-allow").hidden = !allow;
+  // On first run the card below already says how to add one.
+  $("#me-notice").hidden = !short || (fix.label === "Add device" && !mesh.data.devices.length);
+  if ($("#me-notice-text").textContent !== short) $("#me-notice-text").textContent = short;
+  $("#me-notice-fix").textContent = fix.label;
+  $("#me-notice-fix").onclick = fix.run;
 }
 
 // -------------------------------------------------------------- favorites
@@ -336,8 +354,10 @@ function activityFor(deviceId) {
   return null;
 }
 
+const isSlow = (d) => d.kind === "app" && d.online && d.rtt >= 150; // "fair" is normal for a phone on Wi-Fi
+
 function tileStatus(d) {
-  if (!d.online) return { text: "Not nearby", tone: "muted" };
+  if (!d.online) return { text: "Asleep", tone: "muted" };
   const activity = activityFor(d.id);
   if (activity) {
     const { view, job } = activity;
@@ -367,6 +387,9 @@ function tileStatus(d) {
   }
   // Heard on the Wi-Fi but not answering: almost always its firewall.
   if (d.reachable === false) return { text: "Can’t connect", tone: "danger" };
+  if (isSlow(d)) return { text: "Slow connection", tone: "warning" };
+  // Paired is the normal case: say nothing. Only where it can be: not for browsers, nor to a visitor.
+  if (state.info.owner && d.kind === "app" && d.paired === false) return { text: "Not paired", tone: "muted" };
   return { text: describe(d), tone: "muted" };
 }
 
@@ -382,24 +405,18 @@ function buildTile(d) {
     h(
       "button",
       { class: "device-button", type: "button", "aria-pressed": "false" },
-      h("span", { class: "device-avatar" }, icon(deviceIcon(d)), ring, h("span", { class: "device-check", "aria-hidden": "true" }, icon("check"))),
+      h("span", { class: "device-avatar" }, icon(deviceIcon(d)), ring, h("span", { class: "device-signal", role: "img", hidden: true }), h("span", { class: "device-check", "aria-hidden": "true" }, icon("check"))),
       h("span", { class: "device-name" }),
       h("span", { class: "device-sub" }),
     ),
-    h("span", { class: "device-badge", title: "Paired", "aria-label": "Paired" }, icon("link")),
     h("span", { class: "device-drop-hint", "aria-hidden": "true" }),
-    h("span", { class: "device-signal", role: "img", hidden: true }),
-    h("button", { class: "icon-btn device-fav", type: "button", "aria-pressed": "false", onclick: () => toggleFavorite(el._device) }, icon("star")),
-    h("button", { class: "icon-btn device-quick", type: "button", hidden: true, onclick: () => quickSend(el.dataset.id) }, icon("send")),
-    h("button", { class: "icon-btn device-more", type: "button", hidden: true, "aria-haspopup": "menu", "aria-expanded": "false", title: "More", onclick: (event) => openDeviceMenu(el, event.currentTarget) }, icon("more")),
+    h("button", { class: "icon-btn device-more", type: "button", "aria-haspopup": "menu", "aria-expanded": "false", title: "More", onclick: (event) => openDeviceMenu(el, event.currentTarget) }, icon("more")),
   );
   const button = el.querySelector(".device-button");
   button.addEventListener("click", () => toggle(el.dataset.id));
   el.addEventListener("contextmenu", (event) => {
-    const more = el.querySelector(".device-more");
-    if (more.hidden) return;
     event.preventDefault();
-    openDeviceMenu(el, { x: event.clientX, y: event.clientY }, more);
+    openDeviceMenu(el, { x: event.clientX, y: event.clientY }, el.querySelector(".device-more"));
   });
   // Drop files straight onto a device to send them to it — the AirDrop gesture.
   // Onto a selected device: to every selected device.
@@ -432,16 +449,31 @@ function buildTile(d) {
   return el;
 }
 
-/** The owner's actions for a device: remove its pairing, or pair with it. */
+/** What you can do with a device; pairing is the owner's. */
 function openDeviceMenu(el, at, opener = at) {
   const d = el._device;
-  const items = d.paired
-    ? [{ label: "Remove pairing", icon: "x", danger: true, run: () => removePairing(d) }]
-    : [{ label: "Pair…", icon: "link", run: () => openAddDevice({ tab: "enter" }) }];
+  const items = [
+    {
+      label: isFavorite(d.id) ? "Remove favourite" : "Favourite",
+      icon: "star",
+      run: () => {
+        toggleFavorite(d); // which moves its tile
+        el.querySelector(".device-more").focus();
+      },
+    },
+  ];
+  if (d.online) items.unshift({ label: "Send files", icon: "send", run: () => quickSend(d.id) });
+  if (state.info.owner && d.kind === "app") {
+    items.push(
+      d.paired
+        ? { label: "Remove pairing", icon: "x", danger: true, run: () => removePairing(d) }
+        : { label: "Pair…", icon: "link", run: () => openAddDevice({ tab: "enter" }) },
+    );
+  }
   openMenu(items, { at, opener, label: `Actions for ${d.name}` });
 }
 
-async function removePairing(d) {
+export async function removePairing(d) {
   const ok = await confirmDialog({
     title: `Remove the pairing with ${d.name}?`,
     text: `${d.name} is told and forgets this device too. Sending will ask to accept again, and transfers aren’t verified until you pair again. History stays.`,
@@ -493,27 +525,14 @@ async function sendDropped(event, ids) {
 function updateTile(el, d) {
   el._device = d;
   const selected = mesh.selected.has(d.id);
-  const favorite = isFavorite(d.id);
   const status = tileStatus(d);
   el.dataset.online = d.online ? "1" : "";
   el.dataset.kind = d.kind;
   el.classList.toggle("is-selected", selected);
   el.classList.toggle("is-offline", !d.online);
   el.classList.toggle("is-paired", Boolean(d.paired));
-  el.classList.toggle("is-favorite", favorite);
   el.dataset.tone = status.tone;
-  const fav = el.querySelector(".device-fav");
-  fav.setAttribute("aria-pressed", String(favorite));
-  fav.setAttribute("aria-label", favorite ? `Remove ${d.name} from favorites` : `Add ${d.name} to favorites`);
-  fav.title = favorite ? "Favorite" : "Add to favorites";
-  const quick = el.querySelector(".device-quick");
-  quick.hidden = !(favorite && d.online);
-  quick.setAttribute("aria-label", `Quick send to ${d.name}`);
-  quick.title = `Send files to ${d.name}`;
-  const more = el.querySelector(".device-more");
-  more.hidden = !(state.info.owner && d.kind === "app");
-  el.classList.toggle("has-menu", !more.hidden);
-  more.setAttribute("aria-label", `More for ${d.name}`);
+  el.querySelector(".device-more").setAttribute("aria-label", `More for ${d.name}`);
   const together = selected ? [...mesh.selected].filter((id) => onlineDevices().some((o) => o.id === id)).length : 0;
   const hint = together > 1 ? `Drop to send to ${together}` : "Drop to send";
   const hintEl = el.querySelector(".device-drop-hint");
@@ -521,10 +540,10 @@ function updateTile(el, d) {
   const button = el.querySelector(".device-button");
   button.disabled = !d.online;
   button.setAttribute("aria-pressed", String(selected));
-  button.setAttribute("aria-label", `${d.name}, ${status.text}${d.paired ? ", paired" : ""}${selected ? ", selected" : ""}`);
+  button.setAttribute("aria-label", `${d.name}, ${status.text}${selected ? ", selected" : ""}`);
   const signal = el.querySelector(".device-signal");
   const rtt = d.kind === "app" && d.online && Number.isFinite(d.rtt) ? d.rtt : null;
-  const level = rtt === null ? null : rtt < 40 ? "good" : rtt < 150 ? "fair" : "slow";
+  const level = rtt === null ? null : rtt < 40 ? "good" : isSlow(d) ? "slow" : "fair";
   signal.hidden = level !== "slow"; // a normal connection (a phone on Wi-Fi is often "fair") needs no warning
   if (rtt !== null) {
     signal.dataset.level = level;
@@ -533,7 +552,7 @@ function updateTile(el, d) {
   }
   button.title = d.reachable === false
     ? `${d.name} is on this Wi-Fi but not answering — usually its firewall. On Windows: set the network to Private and allow Open Transfer on Private networks.`
-    : [d.name, d.address, rtt !== null && `${rtt} ms`].filter(Boolean).join(" · ");
+    : [d.name, describe(d), d.address, rtt !== null && `${rtt} ms`].filter(Boolean).join(" · ");
   const name = el.querySelector(".device-name");
   if (name.textContent !== d.name) name.textContent = d.name;
   const sub = el.querySelector(".device-sub");
@@ -573,20 +592,20 @@ function renderDevices() {
   $("#everyone-count").textContent = plural(online.length, "device");
   $("#nearby-empty").hidden = devices.length > 0;
   grid.hidden = devices.length === 0;
+  grid.toggleAttribute("data-many", devices.length > 4);
+  document.body.classList.toggle("is-first-run", isDeviceMode() && !devices.length); // one card, one button
   $("#nearby-meta").textContent = online.length ? plural(online.length, "device") : "";
   const all = $("#select-all");
-  all.hidden = online.length < 2;
+  all.hidden = online.length < 2 || !mesh.selected.size;
   const allSelected = online.length > 0 && online.every((d) => mesh.selected.has(d.id));
   all.textContent = allSelected ? "Deselect all" : "Select all";
   const owner = mesh.data.me.kind === "owner";
-  const searching = !owner || mesh.data.discovery;
-  $("#nearby-empty-title").textContent = searching ? "Looking for devices…" : "No devices yet";
-  $("#nearby-help").hidden = !searching;
-  $("#nearby-empty-text").textContent = owner
-    ? mesh.data.discovery
-      ? "Open Open Transfer on your other devices — they’ll appear here. Phones without the app can scan this device’s QR code."
-      : "Automatic discovery is off. Use Add device to connect with a code or address."
-    : `Nobody else is here yet. Open Open Transfer on another device, or scan ${mesh.data.host.name}’s QR code with it.`;
+  $("#nearby-help").hidden = owner && !mesh.data.discovery;
+  $("#nearby-empty-text").textContent = !owner
+    ? `Open Open Transfer on another device, or scan ${mesh.data.host.name}’s QR code with it.`
+    : mesh.data.discovery
+      ? "Open the app on another device on this Wi‑Fi, or scan a code."
+      : "Automatic discovery is off. Connect with a code or an address.";
 }
 
 function toggle(id) {
@@ -738,13 +757,24 @@ function setupTextDialog() {
   update();
 }
 
+/** "Bravo" · "Bravo and Charlie" · "Bravo, Charlie and 2 more". */
+function listed(names) {
+  const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown.join("");
+}
+
 function renderSendBar() {
   const bar = $("#send-bar");
   const files = mesh.staged;
   const ids = [...mesh.selected];
-  bar.hidden = !files.length && !ids.length;
+  const names = ids.map(deviceName);
+  $("#send-for").hidden = !ids.length;
+  $("#send-for-names").textContent = `For ${listed(names)}`;
+  $("#send-section").classList.toggle("has-chosen", ids.length > 0);
+  bar.hidden = !files.length; // choosing a device only selects it
   document.body.classList.toggle("has-send-bar", !bar.hidden);
   if (bar.hidden) return;
+  $("#send-photo-options").hidden = !files.some((f) => isImage(f) || isVideo(f));
   renderStagedThumbs(files);
   $("#send-preview").hidden = !stagedMedia().length;
   const size = files.reduce((sum, f) => sum + f.size, 0);
@@ -752,14 +782,12 @@ function renderSendBar() {
     ? files.length === 1
       ? `${files[0].name} · ${formatBytes(size)}`
       : `${plural(files.length, "file")} · ${formatBytes(size)}`
-    : "No files chosen yet";
-  const names = ids.map(deviceName);
-  $("#send-bar-to").textContent = names.length
-    ? `To ${names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : names.join(", ")}`
-    : "Tap the devices to send to";
+    : "";
   const apps = ids.filter((id) => mesh.data.devices.find((d) => d.id === id)?.kind === "app");
   $("#send-fast-row").hidden = !apps.length; // browsers never take it: only apps can send plain
   if (!apps.length) $("#send-fast").checked = false;
+  // Fast is chosen in the menu, so the bar itself says the encryption is off.
+  $("#send-bar-to").textContent = names.length ? `To ${listed(names)}${$("#send-fast").checked ? " · not encrypted" : ""}` : "Tap the devices to send to";
   const go = $("#send-go");
   go.disabled = !files.length || !ids.length;
   go.querySelector("span").textContent = ids.length > 1 ? `Send to ${ids.length}` : "Send";
@@ -1759,7 +1787,7 @@ export function confirmDialog({ title, text, items = [], confirm = "OK" }) {
   dialog.returnValue = "";
   return new Promise((resolve) => {
     confirmAnswer = resolve;
-    if (!dialog.open) dialog.showModal();
+    openSheet(dialog);
   });
 }
 
@@ -1776,8 +1804,8 @@ export async function confirmSensitive(text, { action = "Send" } = {}) {
 
 /** One narrow firewall rule for this app, after Windows asks the owner (UAC). */
 async function allowOnThisNetwork() {
-  const button = $("#me-allow");
-  button.disabled = true;
+  const buttons = [$("#me-allow"), $("#me-notice-fix")];
+  for (const button of buttons) button.disabled = true;
   try {
     const { data } = await api("/api/network/allow", { method: "POST" });
     if (data.result === "allowed") toast("Allowed — other devices can reach this PC now", { tone: "success", icon: "check" });
@@ -1787,7 +1815,7 @@ async function allowOnThisNetwork() {
   } catch (err) {
     toast(err.message, { tone: "error", icon: "alert" });
   } finally {
-    button.disabled = false;
+    for (const button of buttons) button.disabled = false;
   }
 }
 
@@ -1797,7 +1825,7 @@ function setupRename() {
   $("#me-name").addEventListener("click", () => {
     input.value = mesh.data?.me.name || "";
     $("#rename-hint").textContent = mesh.data?.me.kind === "owner" ? "Nearby devices see this name." : "Others see this name while this page is open.";
-    dialog.showModal();
+    openSheet(dialog);
     input.select();
   });
   $("#rename-form").addEventListener("submit", async (event) => {
@@ -1898,7 +1926,7 @@ export function openAddDevice({ tab = "show" } = {}) {
   $("#scan-button").hidden = !canScan();
   $("#pair-error").textContent = "";
   setTab(owner ? tab : "show");
-  if (!dialog.open) dialog.showModal();
+  openSheet(dialog);
 }
 
 function canScan() {
@@ -2214,6 +2242,8 @@ export function initNearby(context) {
   });
   $("#send-go").addEventListener("click", sendStaged);
   setupQuickSend();
+  setupSendOptions();
+  $("#send-fast").addEventListener("change", renderSendBar);
   $("#send-preview").addEventListener("click", previewStaged);
   $("#send-clear").addEventListener("click", () => {
     mesh.staged = [];
@@ -2235,6 +2265,44 @@ export function initNearby(context) {
       renderIncomingRows();
     }
   }, 2000);
+}
+
+/** The "…" by Choose files and the one on the send bar open the same menu; the bar's has more in it. */
+function setupSendOptions() {
+  const box = $("#send-options");
+  const openers = [$("#send-more"), $("#send-bar-more")];
+  let opener = null;
+  const close = (focus) => {
+    if (box.hidden) return;
+    box.hidden = true;
+    opener.setAttribute("aria-expanded", "false");
+    if (focus) opener.focus();
+  };
+  for (const button of openers) {
+    button.addEventListener("click", () => {
+      const same = button === opener && !box.hidden;
+      close(true);
+      if (same) return;
+      opener = button;
+      $("#send-bar-options").hidden = button.id !== "send-bar-more";
+      box.hidden = false;
+      placeMenu(box, button);
+      button.setAttribute("aria-expanded", "true");
+      box.querySelector("button").focus();
+    });
+  }
+  // Before what was chosen runs, so a dialog it opens gives the focus back to the "…".
+  box.addEventListener("click", (event) => event.target.closest("button") && close(true), true);
+  document.addEventListener("keydown", (event) => {
+    if (box.hidden || event.key !== "Escape") return;
+    event.preventDefault();
+    close(true);
+  }, true);
+  document.addEventListener("pointerdown", (event) => {
+    if (!box.contains(event.target) && !openers.some((button) => button.contains(event.target))) close(false);
+  });
+  window.addEventListener("resize", () => close(false));
+  new MutationObserver(() => $("#send-bar").hidden && opener?.id === "send-bar-more" && close(false)).observe($("#send-bar"), { attributes: true, attributeFilter: ["hidden"] });
 }
 
 function setupQuickSend() {

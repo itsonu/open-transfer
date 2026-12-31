@@ -53,7 +53,7 @@
 
 ### Option 1 — Download the app (no Python needed)
 
-Install it on each device from the [latest release](https://github.com/itsonu/open-transfer/releases/latest). Open it on two devices on the same Wi‑Fi and they appear in each other's **Nearby devices**.
+Install it on each device from the [latest release](https://github.com/itsonu/open-transfer/releases/latest). Open it on two devices on the same Wi‑Fi and they appear on each other's **Send** screen.
 
 | Device | File | First launch |
 | ------ | ---- | ------------ |
@@ -156,8 +156,8 @@ Your browser opens and the terminal shows the address and a QR code:
 
 ## How it works for your users
 
-1. **Open** Open Transfer on your devices. Each one shows the others under **Nearby devices** within a second or two.
-2. **Pick** who gets the files — tap one device, several, or **Select all** — and choose or drop files. (Or drop files straight onto a device, onto any selected device to send to all of them, or onto **Everyone nearby**.) Sending to everyone asks you to confirm first. Star the devices you use most: favorites stay first and get a one-tap send button (**Alt+1…9**).
+1. **Open** Open Transfer on your devices. Each one shows the others on **Send** within a second or two.
+2. **Pick** who gets the files — tap one device, several, or **Select all** — and choose or drop files. (Or drop files straight onto a device, onto any selected device to send to all of them, or onto **Everyone nearby**.) Sending to everyone asks you to confirm first. The **…** on a device has the rest: send files straight to it, make it a favorite (favorites stay first, and **Alt+1…9** sends to them), pair it or remove the pairing. The **…** beside **Choose files** sends text or a folder.
 3. **Accept** on the other side: "Gaming PC wants to send you 3 files". Paired devices skip this step.
 
 Any device can send to any other — there's no host or server role. A phone without the app scans the QR code under **Add device** and joins from its browser.

@@ -12,6 +12,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ### Changed
 - **A tap opens a file instead of saving it again.** A photo, video, audio file, PDF or text opens right there, and videos and audio have a **Play** button. In the device's own window the row no longer offers to download a file that is already on that computer: it shows it in its folder. Saving is still one button away in a browser.
 - **A dock at the bottom, one place at a time: Send and Watch, with a Clipboard button beside them.** Files you have and past activity are behind the clock at the top. Back returns to the last place. While files wait to be sent, the send bar takes the dock's place. “Ready” is no longer shown while all is well.
+- **A simpler Send screen.** Your devices, one **Choose files** button, and the newest file that arrived. What was spread over each tile (star, quick send, pairing) is in its **…** menu; text and folders are in the **…** beside Choose files. Tapping a device only selects it: the send bar opens when something is waiting to be sent. A device you haven't paired says so; a paired one shows nothing extra.
+- **This device**, behind the sliders at the top: its name, notifications, clipboard sync, start at login, and your paired devices and guests, each with **Remove**.
+- **A problem is one sentence with one button**, at the top of Send: this device can't be reached, or the connection to it is lost.
+- **Android: Folder is no longer offered in the app.** Its picker is the one for files, which can't choose a folder.
+- Back also closes sheets, the topmost first.
 - **Watch is a section of its own on every device**, no longer mixed into *Sent to you*. **Choose a video…** is now **Share a video…**.
 - “Received” messages for a video offer **Play**.
 - When this device can't play a video (often `.mkv` in Safari and the Mac app), the message offers another way: open it in another app, or copy a link for a player such as VLC.
@@ -19,7 +24,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Security
 - **A guest is now only a guest.** Someone let in by a guest link used to count as one of your paired devices, for 30 days or more. Now their files ask first, and they're signed out one day after using the link, however often they visit. Each link also keeps its own time limit: a new link could get an older one's.
-- **Guests can be removed and unused guest links canceled**, through the API for now (`DELETE /api/guests/<id>`, `DELETE /api/invites/<token>`). Buttons come with the redesign.
+- **Guests can be removed** in **This device**. Unused guest links can be canceled through the API for now (`DELETE /api/invites/<token>`).
 - Browsers let in by a guest link *before* this version still count as paired: they can't be told apart from your own. Setting a new PIN signs them out, until they're given it.
 - Without a PIN the page is open to anyone on the Wi‑Fi, so there the one-day limit and removing a guest end the invitation, not the visit. Their files ask first either way.
 

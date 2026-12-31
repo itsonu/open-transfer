@@ -6,6 +6,7 @@
 // was copied).
 
 import { $, api, copyText, h, icon, plural, relativeTime, state, toast } from "./lib.js";
+import { openSheet } from "./media.js";
 import { confirmDialog } from "./nearby.js";
 
 const sync = {
@@ -268,10 +269,14 @@ function render() {
   // Away, with the same name here: usually a reinstall's old identity (U4). Say so only.
   const here = new Set(s.devices.filter((d) => d.online).map((d) => d.name));
   const note = $("#clip-sync-state");
+  const short = { on: "On", warn: "On", paused: "Paused", off: "Off" }[line.tone];
   if (note) {
-    note.textContent = { on: "On", warn: "On", paused: "Paused", off: "Off" }[line.tone];
+    note.textContent = short;
     note.dataset.tone = line.tone;
   }
+  $("#device-sync-state").textContent = short;
+  $("#login-row").hidden = !sync.app?.can_start_at_login;
+  $("#sync-login").checked = Boolean(sync.app?.start_at_login);
   // The background agent does what the "while this window is open" box did, so where
   // it can run, sync is the one switch, on or off (the box was taken for it, U3).
   const auto = $("#clip-auto");
@@ -394,14 +399,6 @@ function render() {
           ? "Open Transfer is running in the background, so closing this window keeps syncing."
           : "With sync on, closing this window keeps Open Transfer syncing in the background.",
       ),
-      a.can_start_at_login
-        ? h(
-            "label",
-            { class: "sync-check" },
-            h("input", { type: "checkbox", role: "switch", id: "sync-login", checked: a.start_at_login, onchange: (e) => change("/api/app", { start_at_login: e.target.checked }) }),
-            " Start at login",
-          )
-        : null,
       a.background
         ? h(
             "button",
@@ -467,9 +464,10 @@ export function initSync() {
   const button = $("#sync-open");
   if (!button || !state.info.owner) return;
   button.addEventListener("click", async () => {
-    $("#sync-dialog").showModal();
+    openSheet($("#sync-dialog"));
     await load();
   });
+  $("#sync-login").addEventListener("change", (e) => change("/api/app", { start_at_login: e.target.checked }));
   // Keep the chip and the open dialog fresh as things change.
   window.addEventListener("ot-mesh-state", () => {
     if (sync.loading) return;
