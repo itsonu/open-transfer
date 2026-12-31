@@ -87,6 +87,7 @@ from open_transfer.storage import (
 from open_transfer.sync.clients import ClientStore
 from open_transfer.sync.engine import SyncEngine
 from open_transfer.sync.store import SyncStore
+from open_transfer.watch import Watch
 
 log = logging.getLogger("open_transfer")
 
@@ -394,6 +395,7 @@ class Mesh:
             meet=self._meet,
             clients=ClientStore(state),
         )
+        self.watch = Watch(self)
 
     # ------------------------------------------------------------- lifecycle
 
@@ -506,6 +508,7 @@ class Mesh:
             "accepts": "paired" if self.config.paired_only else "everyone",
             "enc": filecrypt.VERSION,
             "kx": self.kx_public.hex(),
+            "watch": self.watch.rev,
             **({"pairing": True} if self.pairing_open else {}),
         }
         if include_visitors:
@@ -625,6 +628,8 @@ class Mesh:
             if is_new:
                 log.info("Found %s (%s) at %s", log_safe(peer.name), peer.platform, peer.address)
         self.trust.rename(peer_id, peer.name, peer.form, peer.platform)
+        if "watch" in info:  # not in a short multicast announcement
+            self.watch.heard(peer, info["watch"])
         if is_new and self.trust.get(peer_id):
             self._submit(lambda: self.sync.peer_online(peer_id))
         return peer
@@ -1253,6 +1258,11 @@ class Mesh:
     def _online_ids(self) -> set[str]:
         with self._lock:
             return {p.id for p in self._peers.values() if p.online}
+
+    def paired_online(self) -> list[Peer]:
+        with self._lock:
+            online = [p for p in self._peers.values() if p.online]
+        return [p for p in online if self.trust.get(p.id)]
 
     def _describe_peer(self, device_id: str) -> dict[str, Any] | None:
         with self._lock:

@@ -1538,7 +1538,7 @@ function handleIncoming() {
           tone: "success",
           icon: "check",
           duration: 5000,
-          action: !owner && s.files.length === 1 ? { label: "Save", run: () => saveInboxFile(s.files[0].saved_name || s.files[0].name) } : undefined,
+          action: s.files.length !== 1 ? undefined : isVideo(s.files[0]) ? { label: "Play", run: () => playReceived(s.files[0]) } : owner ? undefined : { label: "Save", run: () => saveInboxFile(s.files[0].saved_name || s.files[0].name) },
         });
         const title = s.files.length === 1 ? s.files[0].saved_name || s.files[0].name : plural(s.files.length, "file");
         const entry = { name: `${title} — from ${from}`, size: s.total, direction: "receive", status: "done", speed: 0 };
@@ -1564,6 +1564,12 @@ function handleIncoming() {
   const waiting = mesh.data.incoming.filter((s) => s.state === "pending");
   if (waiting.length && document.hidden) document.title = `● ${waiting[0].from.name} wants to send you files`;
   else if (document.title.startsWith("●")) document.title = "Open Transfer";
+}
+
+function playReceived(f) {
+  const file = { ...f, name: f.saved_name || f.name };
+  const url = `${state.info.owner ? "/files" : "/api/inbox/files"}/${encodeURIComponent(file.name)}`;
+  openPreview([file], 0, { urlFor: (_, inline) => (inline ? `${url}?inline=1` : url) });
 }
 
 function saveInboxFile(name) {

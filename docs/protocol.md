@@ -86,6 +86,7 @@ between **paired** apps carry a signature (§4).
 | `PUT /offers/<id>/files/<n>` + `X-OT-Secret`, `Content-Range` | One 2 MiB piece of a big file → `308 {received, ranges}` until complete, then `201`. Pieces may arrive in any order; the receiver stages them sparsely and publishes atomically |
 | `GET /offers/<id>/files/<n>/status` + `X-OT-Secret` | Staged bytes/ranges for one incoming file (sender resumes the missing pieces) |
 | `DELETE /offers/<id>` + `X-OT-Secret` | Sender cancels |
+| `POST /watch` (signed) `{enc}` | What the app shares to watch, or part of one video, for a **paired** app only (`403` otherwise). See [Watch](#watch) |
 | `POST /pair/begin`, `POST /pair/prove` | Pairing (§3) |
 | `POST /unpaired` (signed) `{id}` | The sender unpaired this device: it forgets the sender too (here only, not its sync network) and the owner's page says “*X* unpaired this device. Pair again…”. An unsigned or forged one is `403`. A signed offer from an app this one no longer trusts gets `403 peer_unpaired` (“Pair again to send to it”), never a plain or unverified fallback |
 | `POST /clip` (signed) | A clipboard item shared by hand (both sides must allow each other) |
@@ -135,6 +136,26 @@ The sender polls `GET /offers/<id>` until it leaves `pending`, then uploads
 each file with `PUT`. The receiver streams it to a `.part` file and publishes
 it atomically; the byte count must equal the offered size. If the receiver
 cancels, further reads fail and the upload gets `410`.
+
+### Watch
+
+`/info` and `/hello` carry `watch`: `0` when the app shares no video, otherwise a
+number that changes whenever its list does. It never says what is shared. A paired
+app that sees a new number asks for the list; sharing or stopping says hello to every
+paired app at once, so the list is there without waiting for the next hello.
+
+`POST /watch` is one signed request with an [`ot-file/2`](encryption.md) handshake of
+its own (`enc: {v, salt, eph, kx, meta}`, job and target as `"watch"` and the asked
+app's id). `meta` seals the question:
+
+* `{}` → the list `[{id, name, size, modified}]`, sealed with the metadata key.
+* `{id, start, stop, size}` → bytes `start` to `stop` of that video, as the whole
+  64 KiB records that hold them, sealed with the file key for `id`.
+
+The answer's `X-OT-Eph` and `X-OT-Confirm` headers finish the handshake. `400` means
+the asker holds an old `kx`: it fetches `/info` and asks once more. `404` means the
+video isn't shared any more, or changed size. Older apps answer `404` to `/watch` and
+send no `watch` number.
 
 ### One-to-many
 

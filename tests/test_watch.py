@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
+import http.client
+import json
+import os
 import subprocess
+import urllib.error
+import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 from flask.testing import FlaskClient
 
-from open_transfer import picker
-from tests.conftest import AppFactory
+from open_transfer import android, filecrypt, picker
+from open_transfer.node import Node
+from tests.conftest import AppFactory, NodeFactory, Tap
+from tests.test_mesh import Client, connect, owner, wait_for
+from tests.test_moves import pair
 
 VISITOR = {"REMOTE_ADDR": "192.168.1.20"}
 
@@ -125,7 +135,7 @@ def test_a_video_from_anywhere_waits_unshared_until_the_owner_shares_it(
         owner.get(f"/api/watch/{token}", headers={"Range": "bytes=10-19"}).data
         == film.read_bytes()[10:20]
     )
-    assert owner.get("/api/watch").json == {"files": []}
+    assert owner.get("/api/watch").json["files"] == []
     assert [f["id"] for f in owner.get("/api/watch?all=1").json["files"]] == [token]
     assert visitor.get("/api/watch?all=1").json == {"files": []}  # only the owner sees the unshared
 
@@ -144,7 +154,7 @@ def test_a_video_from_anywhere_waits_unshared_until_the_owner_shares_it(
 
     # A video that went away is no longer offered.
     film.unlink()
-    assert owner.get("/api/watch?all=1").json == {"files": []}
+    assert owner.get("/api/watch?all=1").json["files"] == []
 
 
 def test_picker_commands_name_the_systems_own_dialog() -> None:
@@ -160,3 +170,169 @@ def test_the_picker_reads_a_name_that_isnt_ascii(monkeypatch: pytest.MonkeyPatch
     assert picker.pick_video("win32") == Path("C:\\Видео\\फिल्म.mp4")
     done.returncode = 1  # the dialog was closed
     assert picker.pick_video("win32") is None
+
+
+# ------------------------------------------------------- between paired apps
+
+
+def two_apps(make_node: NodeFactory) -> tuple[Node, Node, Client, Client]:
+    a, b = make_node("Mac"), make_node("Phone")
+    pair(a, b)
+    return a, b, owner(a), owner(b)
+
+
+def share_film(node: Node, data: bytes, name: str = "film.mp4") -> Path:
+    path = Path(node.config.storage_dir) / name
+    path.write_bytes(data)
+    status, answer = owner(node)("POST", "/api/watch", {"name": name})
+    assert status == 201, answer
+    return path
+
+
+def nearby(client: Client) -> list[dict[str, Any]]:
+    return client("GET", "/api/watch")[1]["nearby"]  # type: ignore[no-any-return]
+
+
+def play(client: Client, url: str, span: str = "") -> tuple[int, bytes, dict[str, str]]:
+    request = urllib.request.Request(client.base + url, headers={"Range": span} if span else {})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as res:
+            return res.status, res.read(), dict(res.headers)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(), dict(exc.headers)
+
+
+def test_a_paired_app_lists_and_plays_without_keeping_a_copy(
+    make_node: NodeFactory, tap: Tap
+) -> None:
+    a, b, _, phone = two_apps(make_node)
+    film = os.urandom(1_000_000)
+    share_film(a, film)
+    tap.sent[a.port].clear()  # from here on, only the phone's app talks to the Mac's
+    (video,) = wait_for(lambda: nearby(phone), timeout=3)  # told at once, not at the next hello
+    assert (video["name"], video["size"], video["from"]["name"]) == ("film.mp4", len(film), "Mac")
+
+    status, body, headers = play(phone, video["url"])
+    assert (status, body == film, headers["Accept-Ranges"]) == (200, True, "bytes")
+    assert headers["Content-Type"] == "video/mp4"
+    edge = 64 * 1024
+    for start, stop in [(0, 1), (edge - 1, edge + 1), (edge, 2 * edge), (300_001, 700_123), (999_990, 1_000_000)]:  # fmt: skip
+        status, body, headers = play(phone, video["url"], f"bytes={start}-{stop - 1}")
+        assert (status, body == film[start:stop]) == (206, True), (start, stop)
+        assert headers["Content-Range"] == f"bytes {start}-{stop - 1}/{len(film)}"
+    assert play(phone, video["url"], "bytes=-5")[1] == film[-5:]
+    saved = play(phone, video["url"] + "?save=1")  # Android names a saved copy from this header
+    assert saved[1] == film
+    assert saved[2]["Content-Disposition"] == "attachment; filename=film.mp4"
+    assert play(phone, video["url"], "bytes=999999-")[1] == film[-1:]
+    assert play(phone, video["url"], "bytes=1000000-")[0] == 416
+    # What was asked for isn't on the network in the clear, and nothing is kept on the phone.
+    assert video["id"].encode() not in tap.to(a)
+    assert b"film.mp4" not in tap.to(a)
+    kept = [f for f in Path(b.config.storage_dir).rglob("*") if f.is_file()]
+    assert sum(f.stat().st_size for f in kept) < 100_000  # its own settings and keys
+
+
+def test_what_crosses_the_network_is_sealed(make_node: NodeFactory) -> None:
+    a, b, _, phone = two_apps(make_node)
+    film = b"a very recognisable film " * 20_000
+    share_film(a, film)
+    (video,) = wait_for(lambda: nearby(phone))
+    peer = b.mesh.paired_online()[0]
+    conn, res, _, _ = b.mesh.watch._ask(peer, {})
+    listing = res.read()
+    conn.close()
+    assert b"film" not in listing
+    keys = set()
+    ask = {"id": video["id"], "start": 0, "stop": len(film), "size": len(film)}
+    for _ in range(2):  # the same part twice: never the same key, so never a nonce used twice
+        conn, res, key, _ = b.mesh.watch._ask(peer, ask)
+        body = res.read()
+        conn.close()
+        keys.add(key)
+        assert b"recognisable" not in body
+        assert len(body) == len(film) + 16 * 8  # a tag for each 64 KiB record
+    assert len(keys) == 2
+
+
+def test_only_paired_apps_are_answered(make_node: NodeFactory) -> None:
+    a, _, mac, phone = two_apps(make_node)
+    share_film(a, b"x" * 1000)
+    (video,) = wait_for(lambda: nearby(phone))
+    stranger = make_node("Stranger")
+    connect(stranger, a)
+    status, data = owner(stranger)("GET", "/api/watch")
+    assert (status, data["nearby"]) == (200, [])
+    path = "/api/p2p/v1/watch"
+    assert mac("POST", path, {"enc": {}})[0] == 403  # unsigned, even from this computer
+    forged = {"X-OT-From": a.mesh.id, "X-OT-Auth": "1:00"}
+    assert mac("POST", path, {"enc": {}}, headers=forged)[0] == 403
+    # What /info tells everyone: that something changed, never what.
+    assert "film" not in json.dumps(mac("GET", "/api/p2p/v1/info")[1])
+    assert play(owner(stranger), video["url"])[0] == 404
+
+
+def test_stopping_or_unpairing_takes_it_away(make_node: NodeFactory) -> None:
+    a, _, mac, phone = two_apps(make_node)
+    share_film(a, b"x" * 1000)
+    (video,) = wait_for(lambda: nearby(phone))
+    assert mac("DELETE", f"/api/watch/{video['id']}")[0] == 200
+    wait_for(lambda: not nearby(phone), timeout=3)
+    assert play(phone, video["url"])[0] == 404
+
+    film = share_film(a, b"y" * 1000, "second.mp4")
+    (video,) = wait_for(lambda: nearby(phone))
+    film.unlink()  # gone behind the app's back
+    assert play(phone, video["url"])[0] == 404
+
+    share_film(a, b"z" * 1000, "third.mp4")
+    wait_for(lambda: [f["name"] for f in nearby(phone)] == ["third.mp4"])
+    assert phone("DELETE", f"/api/pairs/{a.mesh.id}")[0] == 200
+    assert nearby(phone) == []
+
+
+def test_a_stream_ends_when_sharing_stops(make_node: NodeFactory) -> None:
+    a, _, mac, phone = two_apps(make_node)
+    size = 60_000_000  # more than the network's own buffers hold
+    share_film(a, bytes(size))
+    (video,) = wait_for(lambda: nearby(phone))
+    with urllib.request.urlopen(phone.base + video["url"], timeout=10) as res:
+        assert len(res.read(100_000)) == 100_000
+        mac("DELETE", f"/api/watch/{video['id']}")
+        got = 100_000
+        with contextlib.suppress(OSError, http.client.IncompleteRead):
+            while part := res.read(1 << 20):
+                got += len(part)
+    assert got < size
+
+
+def test_playing_works_after_the_sharer_restarts(make_node: NodeFactory) -> None:
+    """Its key for the handshake is a new one each run: the viewer fetches it and asks again."""
+    a, b, _, phone = two_apps(make_node)
+    share_film(a, b"x" * 1000)
+    (video,) = wait_for(lambda: nearby(phone))
+    b.mesh.paired_online()[0].kx = filecrypt.new_kx()[1].hex()  # what an earlier run had
+    assert play(phone, video["url"])[:2] == (200, b"x" * 1000)
+
+
+@pytest.mark.skipif(not hasattr(os, "pread"), reason="Android only (a file descriptor)")
+def test_a_video_from_androids_picker_plays_from_its_descriptor(
+    make_node: NodeFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone, _, client, mac = two_apps(make_node)
+    monkeypatch.setattr(android, "_node", phone)
+    film = os.urandom(700_000)
+    (tmp_path / "gallery").write_bytes(film)
+    fd = os.open(tmp_path / "gallery", os.O_RDONLY)
+    picked = json.loads(android.watch_pick(fd, "VID_0001.mp4"))
+    assert nearby(mac) == []  # not until it's shared
+    assert play(client, picked["url"], "bytes=5-9")[:2] == (206, film[5:10])
+    assert client("POST", f"/api/watch/{picked['id']}/share")[0] == 200
+    (video,) = wait_for(lambda: nearby(mac))
+    assert play(mac, video["url"])[1] == film
+    share = phone.mesh.watch.get(picked["id"])
+    client("DELETE", f"/api/watch/{picked['id']}")
+    assert share is not None
+    assert share.fd == -1  # let go of
+    fd = os.open(tmp_path / "gallery", os.O_RDONLY)
+    assert json.loads(android.watch_pick(fd, "notes.txt")) == {"error": "not_a_video"}

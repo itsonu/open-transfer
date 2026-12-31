@@ -252,6 +252,9 @@ object SharedFiles {
         return SharePolicy.sharedText(intent.getStringExtra(Intent.EXTRA_SUBJECT), texts, hasFiles)
     }
 
+    /** What the other app calls the file at [uri]. Queries it: call off the main thread. */
+    fun nameOf(resolver: ContentResolver, uri: Uri): String = describe(resolver, uri, null, 0).name
+
     private fun describe(resolver: ContentResolver, uri: Uri, given: String?, index: Int): Item {
         var name: String? = null
         var size = -1L

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
@@ -32,6 +33,7 @@ from open_transfer.config import Config
 from open_transfer.mesh import MeshError, Viewer
 from open_transfer.node import Node
 from open_transfer.sync.protocol import SyncError
+from open_transfer.watch import Share, is_video_name
 
 log = logging.getLogger("open_transfer")
 
@@ -145,6 +147,26 @@ def decide(session_id: str, accept: bool) -> str:
     except MeshError as exc:
         return json.dumps({"error": exc.code, "message": str(exc)})
     return json.dumps({"state": session.state})
+
+
+def watch_pick(fd: int, name: str) -> str:
+    """A video chosen in Android's file picker, by its open descriptor (JSON for the page).
+
+    Not copied and not shared yet: the page previews it, then shares or drops it."""
+    node = _node
+    if node is None:
+        os.close(int(fd))
+        return json.dumps({"error": "stopped"})
+    share = Share(str(name), fd=int(fd), public=False)
+    try:  # a video in the cloud comes as a pipe: it can't be played from the middle
+        readable = bool(os.pread(share.fd, 1, 0))
+    except OSError:
+        readable = False
+    if not readable or not is_video_name(share.name):
+        share.close()
+        return json.dumps({"error": "not_a_video"})
+    watch = node.mesh.watch
+    return json.dumps(watch.entry(watch.add(share), share))
 
 
 def is_running() -> bool:

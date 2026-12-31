@@ -10,6 +10,7 @@ import { initSync } from "./sync.js";
 import { initNotifications } from "./notify.js";
 import { announceSelf, busy, confirmSensitive, fetchState, forgetDirectFile, initNearby, isDeviceMode, mesh, openAddDevice, stageFiles } from "./nearby.js";
 import { canShareFiles, copyImage, initMedia, isImage, isVideo, openMenu, openPreview, previewKind, shareFile, videoThumb } from "./media.js";
+import { initWatch, isShared, refreshWatch, renderWatch, toggleWatch } from "./watch.js";
 import { collectDropped, zipFiles, zipName } from "./zip.js";
 
 const POLL_MS = 1500;
@@ -52,7 +53,6 @@ Object.assign(state, {
   library: loadLibraryPrefs(), // { view: "list" | "grid", filter, sort }
   visible: [], // files in the list right now, in order (the preview steps through them)
   inbox: [], // a visitor's: files sent to this browser
-  watching: [], // videos the owner shares to watch: { id, name, url, … }
 });
 
 function loadLibraryPrefs() {
@@ -173,9 +173,6 @@ function enterMain() {
       else nativeApp().openAppSettings();
       event.target.checked = nativeApp().mediaLocation();
     });
-    $("#watch-pick").addEventListener("click", pickWatch);
-    $("#watch-share").addEventListener("click", shareWatchPick);
-    $("#watch-cancel").addEventListener("click", dropWatchPick);
     announceSelf()
       .then(() => poll(true))
       .finally(() => takeShared());
@@ -240,13 +237,7 @@ async function refresh() {
         renderFiles();
       }
     }
-    const watch = (await api("/api/watch")).data.files;
-    if (JSON.stringify(watch) !== JSON.stringify(state.watching)) {
-      state.watching = watch;
-      if (inInbox()) showInbox();
-      else renderFiles();
-      renderWatch();
-    }
+    if ((await refreshWatch()) && !inInbox()) renderFiles(); // rows say what's shared to watch
     markOnline(true);
     if (!$("#fatal-view").hidden) showView("main");
   } catch (err) {
@@ -266,120 +257,17 @@ async function refresh() {
 
 const rows = new Map(); // name -> { el, sig }
 
-// Files received straight from another browser live in this page (a blob: URL);
-// videos shared to watch come with theirs.
+// Files received straight from another browser live in this page (a blob: URL).
 const urlFor = (file, inline = false) => file.url || fileUrl(file.name, inline);
-const watchOf = (file) => state.watching.find((w) => w.name === file.name);
 
-/** A visitor's list: files sent to this browser, then videos shared to watch. */
+/** A visitor's list: files sent to this browser. */
 function showInbox() {
-  const names = new Set(state.inbox.map((f) => f.name));
-  const files = [...state.inbox, ...state.watching.filter((f) => !names.has(f.name)).map((f) => ({ ...f, watch: true }))];
+  const files = state.inbox;
   const sig = JSON.stringify(files.map((f) => [f.name, f.size, f.modified, f.url]));
   if (sig === state.inboxSig) return;
   state.inboxSig = sig;
   state.files = files;
   renderFiles();
-}
-
-async function toggleWatch(file) {
-  const shared = watchOf(file);
-  try {
-    if (shared) await api(`/api/watch/${shared.id}`, { method: "DELETE" });
-    else await api("/api/watch", { method: "POST", json: { name: file.name } });
-    const who = `Browsers that open ${state.info.share_url || "this device"}${state.info.auth?.required ? " with the PIN" : ""}`;
-    toast(shared ? `Stopped sharing “${file.name}”` : `${who} can now watch “${file.name}”`, { icon: "eye" });
-    poll(true);
-  } catch (err) {
-    toast(err.message, { tone: "error", icon: "alert" });
-  }
-}
-
-// ----------------------------------------- watch on another device (owner)
-
-const watchAddress = () => `${state.info.share_url || "this device’s address"}${state.info.auth?.required ? " with the PIN" : ""}`;
-
-/** The videos shared to watch, and the picker for one from anywhere on this computer. */
-function renderWatch() {
-  const section = $("#watch-section");
-  section.hidden = !(state.info.owner && (state.info.local_pick || state.watching.length));
-  if (section.hidden) return;
-  $("#watch-pick").hidden = !state.info.local_pick;
-  $("#watch-meta").textContent = state.watching.length ? plural(state.watching.length, "video") : "";
-  $("#watch-hint").hidden = $("#watch-list").hidden = !state.watching.length;
-  $("#watch-hint").textContent = `On another device, open ${watchAddress()} to watch.`;
-  $("#watch-list").replaceChildren(...state.watching.map(watchRow));
-}
-
-function watchRow(file) {
-  const link = new URL(file.url, state.info.share_url || location.origin).href;
-  const thumb = h("span", { class: "thumb thumb-link", "aria-hidden": "true" }, icon("video"), videoThumb(file.url, file));
-  thumb.style.setProperty("--kind", "var(--k-video)");
-  thumb.addEventListener("click", () => openPreview([file], 0, { urlFor: (f) => f.url }));
-  const button = (label, iconName, onclick, extra = "") =>
-    h("button", { class: `icon-btn${extra}`, type: "button", "aria-label": `${label}: ${file.name}`, title: label, onclick }, icon(iconName));
-  return h(
-    "li",
-    { class: "row", dataset: { name: file.name } },
-    thumb,
-    h("div", { class: "row-main" }, h("span", { class: "row-title", title: file.name }, file.name), h("span", { class: "row-sub" }, `${formatBytes(file.size)} · shared to watch`)),
-    h(
-      "div",
-      { class: "row-actions" },
-      button("Copy link", "link", async () => toast((await copyText(link)) ? "Link copied" : "Couldn’t copy the link", { icon: "link" })),
-      button("Stop sharing", "x", () => toggleWatch(file), " is-danger"),
-    ),
-  );
-}
-
-/** Choose a video in the system's own dialog, then watch it here before anyone else can. */
-async function pickWatch() {
-  const button = $("#watch-pick");
-  button.disabled = true;
-  try {
-    await dropWatchPick();
-    const { data } = await api("/api/watch/pick", { method: "POST" });
-    if (data.canceled) return;
-    state.picked = data;
-    const player = $("#watch-player");
-    player.src = data.url;
-    $("#watch-card-name").textContent = `${data.name} · ${formatBytes(data.size)}`;
-    $("#watch-card-note").textContent = `Only you can see it until you share it. Browsers that open ${watchAddress()} can then watch it.`;
-    $("#watch-card").hidden = false;
-    $("#watch-card").scrollIntoView({ block: "nearest" });
-    $("#watch-share").focus({ preventScroll: true });
-  } catch (err) {
-    toast(err.message, { tone: "error", icon: "alert" });
-  } finally {
-    button.disabled = false;
-  }
-}
-
-/** Close the preview, and forget a video that was chosen but never shared. */
-async function dropWatchPick() {
-  const picked = state.picked;
-  state.picked = null;
-  const player = $("#watch-player");
-  player.pause();
-  player.removeAttribute("src");
-  player.load();
-  $("#watch-card").hidden = true;
-  if (picked) await api(`/api/watch/${picked.id}`, { method: "DELETE" }).catch(() => {});
-}
-
-async function shareWatchPick() {
-  const picked = state.picked;
-  if (!picked) return;
-  try {
-    await api(`/api/watch/${picked.id}/share`, { method: "POST" });
-  } catch (err) {
-    toast(err.message, { tone: "error", icon: "alert" });
-    return;
-  }
-  state.picked = null;
-  await dropWatchPick();
-  toast(`Browsers that open ${watchAddress()} can now watch “${picked.name}”`, { icon: "eye" });
-  poll(true);
 }
 
 function buildFileRow(file) {
@@ -398,7 +286,10 @@ function buildFileRow(file) {
   if (previewable) thumb.addEventListener("click", () => showPreview(file, row.querySelector(".row-more")));
   const sub = h("span", { class: "row-sub" });
   if (file.direct) sub.dataset.direct = "1";
-  const openNative = nativeApp()?.openFile && libraryMode() === "owner";
+  const owner = libraryMode() === "owner";
+  const openNative = nativeApp()?.openFile && owner;
+  const local = owner && state.info.local_open; // it's already on this computer: nothing to download
+  const playable = ["video", "audio"].includes(previewKind(file));
   const copyable = file.mime === "text/plain" && file.size <= COPYABLE_TEXT_BYTES && file.name.toLowerCase().endsWith(".txt");
   const actions = h(
     "div",
@@ -420,10 +311,14 @@ function buildFileRow(file) {
         },
         icon("copy"),
       ),
+    playable &&
+      h("button", { class: "icon-btn is-accent", type: "button", "aria-label": `Play ${file.name}`, title: "Play", onclick: (event) => showPreview(file, event.currentTarget) }, icon("play")),
     openNative
-      ? h("button", { class: "icon-btn is-accent", type: "button", "aria-label": `Open ${file.name}`, title: "Open", onclick: () => nativeApp().openFile(file.name) }, icon("download"))
-      : h("a", { class: "icon-btn is-accent", href, download: file.name, "aria-label": `Download ${file.name}`, title: "Download" }, icon("download")),
-    (can("delete") || (inInbox() && !file.watch)) &&
+      ? h("button", { class: "icon-btn is-accent", type: "button", "aria-label": `Open ${file.name}`, title: "Open", onclick: () => nativeApp().openFile(file.name) }, icon("file"))
+      : local
+        ? h("button", { class: "icon-btn", type: "button", "aria-label": `Show ${file.name} in its folder`, title: "Show in folder", onclick: () => localAction(file, "reveal") }, icon("folder"))
+        : h("a", { class: `icon-btn${playable ? "" : " is-accent"}`, href, download: file.name, "aria-label": `Download ${file.name}`, title: "Download" }, icon("download")),
+    (can("delete") || inInbox()) &&
       h(
         "button",
         { class: "icon-btn is-danger", type: "button", "aria-label": `Delete ${file.name}`, title: "Delete", onclick: () => deleteFile(file, row) },
@@ -447,13 +342,17 @@ function buildFileRow(file) {
     "li",
     { class: "row file-row", dataset: { name: file.name } },
     thumb,
-    h("div", { class: "row-main" }, h("a", { class: "row-title", href, download: file.name, title: file.name }, file.name), sub),
+    h("div", { class: "row-main" }, h("a", { class: "row-title", href: previewable ? urlFor(file, true) : href, download: !previewable && file.name, title: file.name }, file.name), sub),
     actions,
   );
-  if (openNative) {
+  // A tap on the name shows the file; only one this page can't show is opened or saved.
+  if (previewable || openNative || local) {
     row.querySelector(".row-title").addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
       event.preventDefault();
-      nativeApp().openFile(file.name);
+      if (previewable) showPreview(file, event.currentTarget);
+      else if (openNative) nativeApp().openFile(file.name);
+      else localAction(file, "open");
     });
   }
   if (file.direct) {
@@ -509,7 +408,14 @@ function webLink(text) {
 function showPreview(file, trigger) {
   const list = state.visible.length ? state.visible : [file];
   const index = Math.max(0, list.findIndex((f) => f.name === file.name));
-  openPreview(list, index, { urlFor, trigger });
+  openPreview(list, index, { urlFor, trigger, otherWay });
+}
+
+/** For a received file this page can't play: the app that opens it on this device. */
+function otherWay(file) {
+  if (libraryMode() !== "owner") return null;
+  const run = nativeApp()?.openFile ? () => nativeApp().openFile(file.name) : state.info.local_open && (() => localAction(file, "open"));
+  return run ? { label: "Open in another app", icon: "video", run } : null;
 }
 
 const COPYABLE_TEXT_BYTES = 200000;
@@ -550,7 +456,7 @@ function fileActions(file, row) {
   if (native) items.push({ label: "Open", icon: "file", run: () => nativeApp().openFile(file.name) });
   else if (owner && state.info.local_open && file.kind !== "app") items.push({ label: "Open", icon: "file", run: () => localAction(file, "open") });
   if (owner && state.info.local_open) items.push({ label: "Show in folder", icon: "folder", run: () => localAction(file, "reveal") });
-  if (owner && isVideo(file)) items.push({ label: watchOf(file) ? "Stop sharing to watch" : "Share to watch", icon: "eye", run: () => toggleWatch(file) });
+  if (owner && isVideo(file)) items.push({ label: isShared(file) ? "Stop sharing to watch" : "Share to watch", icon: "eye", run: () => toggleWatch(file) });
   if (kind === "text" && file.size <= COPYABLE_TEXT_BYTES) items.push({ label: "Copy text", icon: "copy", run: () => copyFileText(file) });
   if (isImage(file) && navigator.clipboard?.write) {
     items.push({
@@ -579,13 +485,13 @@ function fileActions(file, row) {
   // Android's WebView has no navigator.share: the app opens the system Sharesheet.
   if (native && nativeApp().shareFile) items.push({ label: "Share…", icon: "share", run: () => nativeApp().shareFile(file.name) });
   else if (canShareFiles()) items.push({ label: "Share…", icon: "share", run: () => shareFile(urlFor(file), file) });
-  if (can("delete") || (inInbox() && !file.watch)) items.push({ label: "Delete", icon: "trash", danger: true, run: () => deleteFile(file, row) });
+  if (can("delete") || inInbox()) items.push({ label: "Delete", icon: "trash", danger: true, run: () => deleteFile(file, row) });
   return items;
 }
 
 function updateRowTime(row) {
   const f = row._file;
-  const where = f.direct ? (f.saved ? " · saved" : " · in this browser — save it") : f.watch || (libraryMode() === "owner" && watchOf(f)) ? " · shared to watch" : "";
+  const where = f.direct ? (f.saved ? " · saved" : " · in this browser — save it") : isShared(f) ? " · shared to watch" : "";
   row.querySelector(".row-sub").textContent = `${formatBytes(f.size)} · ${relativeTime(f.modified)}${where}`;
 }
 
@@ -610,7 +516,7 @@ function renderFiles() {
 
   let cursor = list.firstElementChild;
   for (const file of visible) {
-    const sig = `${file.size}:${file.modified}:${Boolean(file.watch || watchOf(file))}`;
+    const sig = `${file.size}:${file.modified}:${isShared(file)}`;
     let entry = rows.get(file.name);
     if (!entry || entry.sig !== sig) {
       const el = buildFileRow(file);
@@ -653,8 +559,7 @@ function renderFiles() {
   $("#library-sort").value = sort;
   $("#search-wrap").hidden = all.length < 6 && !term;
   const download = $("#download-all");
-  // A visitor's zip holds what was sent to them, not videos shared to watch.
-  download.hidden = (inInbox() ? all.filter((f) => !f.watch) : all).length < 2 || (term && visible.length === 0);
+  download.hidden = all.length < 2 || (term && visible.length === 0);
   const query = term ? visible.map((f) => `name=${encodeURIComponent(f.name)}`).join("&") : "";
   download.href = inInbox() ? "/api/inbox/archive" : `/api/archive${query ? `?${query}` : ""}`;
   download.querySelector("span").textContent = term ? `Download ${visible.length}` : "Download all";
@@ -994,7 +899,6 @@ function buildTransferRow(t) {
   row._parts = { bar, progress, sub: row.querySelector(".row-sub"), actions: row.querySelector(".row-actions") };
   return row;
 }
-
 
 function scheduleTransferRender() {
   if (renderQueued) return;
@@ -1459,6 +1363,7 @@ function boot() {
   $("#library-filter").addEventListener("change", (event) => setLibrary({ filter: event.target.value }));
   $("#library-sort").addEventListener("change", (event) => setLibrary({ sort: event.target.value }));
   initMedia();
+  initWatch({ requestPoll: () => poll(true) });
   initClipboard();
   initSync();
   initNotifications();

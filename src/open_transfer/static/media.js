@@ -68,18 +68,23 @@ export function videoThumb(url, file) {
 
 // -------------------------------------------------------------- preview
 
-const preview = { files: [], index: 0, urlFor: null, trigger: null, controller: null };
+const preview = { files: [], index: 0, urlFor: null, trigger: null, controller: null, otherWay: null, start: false };
 
 /**
  * Show ``files[index]`` full screen. ``urlFor(file, inline)`` gives its URL;
- * ← and → step through ``files`` (wrapping), Esc closes.
+ * ← and → step through ``files`` (wrapping); Esc or Back closes. A video or audio file
+ * starts playing. ``otherWay(file)`` is offered when this browser can't play it:
+ * ``{ label, icon, run }`` or null (then: save it).
  */
-export function openPreview(files, index, { urlFor, trigger = document.activeElement } = {}) {
+export function openPreview(files, index, { urlFor, trigger = document.activeElement, otherWay = () => null } = {}) {
   if (!files.length) return;
-  Object.assign(preview, { files, index, urlFor, trigger });
+  Object.assign(preview, { files, index, urlFor, trigger, otherWay, start: true });
   const dialog = $("#preview-dialog");
   showPreview();
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    dialog.showModal();
+    history.pushState({ preview: true }, ""); // a phone's Back closes it, not the app
+  }
   requestAnimationFrame(() => $("#preview-close").focus());
 }
 
@@ -116,6 +121,9 @@ function showPreview() {
       h("div", { class: "preview-none" }, icon("file"), h("p", {}, "No preview for this kind of file."), h("a", { class: "btn btn-tinted", href: save.href, download: file.name }, icon("download"), h("span", {}, "Save"))),
     );
   }
+  // Opened by a tap: play. Asked for in the tap itself, or phones refuse. Stepping past files plays nothing.
+  if (preview.start) stage.querySelector("video, audio")?.play().catch(() => {});
+  preview.start = false;
 }
 
 /**
@@ -126,13 +134,15 @@ function playable(video, file, saveHref) {
   const cant = () => {
     if (!video.isConnected) return;
     video.removeAttribute("src"); // stop fetching it
+    const other = preview.otherWay(file);
     video.replaceWith(
       h(
         "div",
         { class: "preview-none", role: "alert" },
         icon("video"),
         h("p", {}, "This browser can’t play this video."),
-        ext(file.name) === "mkv" && h("p", { class: "muted" }, "MKV videos often play in Chrome or Edge, not in Safari. Or save it and watch it in another app."),
+        ext(file.name) === "mkv" && h("p", { class: "muted" }, "MKV videos often play in Chrome or Edge, not in Safari."),
+        other && h("button", { class: "btn btn-primary", type: "button", onclick: other.run }, icon(other.icon), h("span", {}, other.label)),
         h("a", { class: "btn btn-tinted", href: saveHref, download: file.name }, icon("download"), h("span", {}, "Save")),
       ),
     );
@@ -177,9 +187,11 @@ function setupPreview() {
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog || event.target.id === "preview-stage") closePreview();
   });
+  window.addEventListener("popstate", () => history.state?.preview || closePreview());
   dialog.addEventListener("close", () => {
     preview.controller?.abort();
     $("#preview-stage").replaceChildren(); // stop any video or audio
+    if (history.state?.preview) history.back();
     if (preview.trigger?.isConnected) preview.trigger.focus();
   });
 }

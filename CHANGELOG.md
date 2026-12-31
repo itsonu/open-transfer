@@ -4,6 +4,18 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- **Watch a video from a paired device, without a download.** A video shared on one device now appears by itself under **Watch** on your paired devices, and one tap plays it there, in the app. Only the parts being played cross the network, end-to-end encrypted, and no copy is kept. Before, only a browser that opened the device's address could watch; between two apps the file had to be sent. Both devices need this version. Checked between two apps on one Mac (in Chromium, Chrome and the Mac app's web view, with a 284 MB film: skipping 20 minutes ahead, and playing on after a 75 s pause) and both ways with the Android app on an emulator. Not checked with two real devices over Wi‑Fi, in Safari, on Windows or Linux, or with HEVC films.
+- **Android: share a video to watch.** **Share a video…** opens Android's picker; the video plays from where it is. (One that is only in the cloud can't be shared this way.)
+- **Full screen for videos** in the Android app and in the Mac app's window. On Android the screen stays on, and Back leaves full screen.
+
+### Changed
+- **A tap opens a file instead of saving it again.** A photo, video, audio file, PDF or text opens right there, and videos and audio have a **Play** button. In the device's own window the row no longer offers to download a file that is already on that computer: it shows it in its folder. Saving is still one button away in a browser.
+- **Watch is a section of its own on every device**, no longer mixed into *Sent to you*. **Choose a video…** is now **Share a video…**.
+- “Received” messages for a video offer **Play**.
+- When this device can't play a video (often `.mkv` in Safari and the Mac app), the message offers another way: open it in another app, or copy a link for a player such as VLC.
+- Back closes a preview instead of leaving the page.
+
 ## [4.1.2] — 2026-12-30
 
 ### Added

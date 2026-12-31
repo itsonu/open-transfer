@@ -481,6 +481,8 @@ class WindowApp:
         self.window = window
         events = window.events
         _subscribe(events, "initialized", self._on_initialized)
+        if sys.platform == "darwin":
+            _subscribe(events, "before_show", _allow_full_screen)
         _subscribe(events, "loaded", self._on_loaded)
         _subscribe(events, "closing", self._on_closing)
         _subscribe(events, "closed", self.closed.set)
@@ -625,6 +627,14 @@ def _enable_downloads(webview: Any) -> None:
     with contextlib.suppress(Exception):
         if settings is not None and "ALLOW_DOWNLOADS" in settings:
             settings["ALLOW_DOWNLOADS"] = True
+
+
+def _allow_full_screen() -> None:
+    """macOS: let a video fill the screen (off in a WKWebView unless asked for)."""
+    with contextlib.suppress(Exception):  # macOS 12.3 or later
+        cocoa = importlib.import_module("webview.platforms.cocoa")
+        for view in cocoa.BrowserView.instances.values():
+            view.webview.configuration().preferences().setElementFullscreenEnabled_(True)
 
 
 class _Stopper:

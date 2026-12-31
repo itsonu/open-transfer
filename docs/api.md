@@ -145,6 +145,17 @@ For the device's owner, `/api/state` also has `keys` (`{"store", "protected", "l
 | `POST /api/devices` `{address}` | owner | Add an app by `host:port` |
 | `DELETE /api/pairs/<id>` · `POST /api/pair/new-code` · `GET /api/pair/qr.svg` | owner | Unpair · new code · QR with the code |
 
+### Watch
+
+| Endpoint | Who | What |
+| -------- | --- | ---- |
+| `GET /api/watch` | anyone | `{files: [{id, name, size, modified, mime, kind, url}]}`: the videos this device shares. The owner also gets `nearby`, the ones paired devices share, each with `from: {id, name, form, platform}`. `?all=1` (owner) includes a chosen video not shared yet |
+| `POST /api/watch` `{name}` | owner | Share a video from the folder → `201 {id}` |
+| `POST /api/watch/pick` | owner | Choose one in the system's dialog → `201` the video, not shared yet, or `{canceled: true}` |
+| `POST /api/watch/<id>/share` · `DELETE /api/watch/<id>` | owner | Share the chosen one · stop sharing |
+| `GET /api/watch/<id>` | anyone | The video, with `Range` support. `?save=1` (here and below) sends it as a file to keep, under its own name |
+| `GET /api/watch/from/<device>/<id>` | owner | A paired device's video, fetched part by part as it plays, with `Range` support |
+
 ### Clipboard sync ([Trusted Sync Network](sync.md))
 
 | Endpoint | Who | What |

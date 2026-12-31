@@ -176,12 +176,12 @@
 
         <section class="watch" id="watch-section" aria-labelledby="watch-title" hidden>
           <div class="section-head">
-            <h2 id="watch-title">Watch on another device</h2>
-            <span class="section-meta" id="watch-meta"></span>
+            <h2 id="watch-title">Watch</h2>
             <button class="btn btn-tinted btn-small" id="watch-pick" type="button" hidden>
-              <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg><span>Choose a video…</span>
+              <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg><span>Share a video…</span>
             </button>
           </div>
+          <p class="muted watch-hint" id="watch-hint" hidden></p>
           <div class="card watch-card" id="watch-card" hidden>
             <video id="watch-player" controls preload="metadata" playsinline></video>
             <div class="watch-card-body">
@@ -195,7 +195,6 @@
               </div>
             </div>
           </div>
-          <p class="muted watch-hint" id="watch-hint" hidden></p>
           <ul class="list card" id="watch-list" hidden></ul>
         </section>
 
