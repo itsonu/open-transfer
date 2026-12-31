@@ -7,7 +7,7 @@ page can't do by itself.
 
 ```
 ┌────────────── MainActivity ──────────────┐     ┌──────── TransferService ────────┐
-│ WebView → http://127.0.0.1:<port>/        │     │ foreground service (dataSync)   │
+│ WebView → http://127.0.0.1:<port>/        │     │ foreground service (connected)  │
 │ native loading / error screen             │     │ Wi-Fi + multicast locks         │
 │ file picker, QR scanner, "open file"      │◀───▶│ Chaquopy: open_transfer.android │
 │ JS bridge: window.OpenTransferAndroid     │ port│   start() / stop()              │
@@ -55,14 +55,14 @@ page can't do by itself.
 ## Build
 
 The Python sources are packaged straight from the repository's `src/` directory
-(`chaquopy.sourceSets.main.srcDir("../src")`). pip installs `flask`, `cheroot` and
-`segno` at build time. Keep them in sync with `pyproject.toml`.
+(`chaquopy.sourceSets.main.srcDir("../src")`). pip installs `flask`, `cheroot`, `segno` and
+`cryptography` (Chaquopy's 42.0.8 build) at build time. Keep them in sync with `pyproject.toml`.
 
 Requirements:
 
 * JDK 17+, Android SDK (set `ANDROID_HOME` or open the project in Android Studio).
-* **Python 3.12 on the build machine** (`python3.12` on `PATH`, or
-  `CHAQUOPY_BUILD_PYTHON=/path/to/python3.12`). Chaquopy needs the same major.minor as
+* **Python 3.13 on the build machine** (`python3.13` on `PATH`, or
+  `CHAQUOPY_BUILD_PYTHON=/path/to/python3.13`). Chaquopy needs the same major.minor as
   the app to run pip and compile `.pyc` files.
 * Gradle 8.14.x. No wrapper JAR is committed, so use an installed `gradle` or let
   Android Studio provide one.
@@ -70,6 +70,7 @@ Requirements:
 ```sh
 gradle -p android assembleDebug          # android/app/build/outputs/apk/debug/
 gradle -p android assembleRelease        # signed with the debug key unless configured
+gradle -p android bundleRelease          # .aab for Google Play, same signing
 gradle -p android testDebugUnitTest      # JVM unit tests (LocalPolicyTest)
 ```
 
@@ -91,7 +92,7 @@ contains `arm64-v8a` and `x86_64` (the emulator). For old 32-bit phones, build w
 | Android Gradle plugin | 8.13.2 |
 | Gradle | 8.14.3 |
 | Kotlin | 2.3.0 |
-| Chaquopy | 17.0.0 (Python 3.12) |
+| Chaquopy | 17.0.0 (Python 3.13) |
 | compileSdk / targetSdk / minSdk | 36 / 36 / 29 |
 
 Chaquopy 17.0 supports AGP 7.3–8.13 according to its own docs. Kotlin 2.3.0 is tested
@@ -112,11 +113,6 @@ with AGP up to 8.13.0 and Gradle up to 9.0.
 
 ## Known limitations
 
-* **Background time:** with `targetSdk` 35+, Android 15+ gives `dataSync` foreground
-  services about 6 hours per day in the background. After that, the service stops
-  itself (`onTimeout`) and the device stops being visible until the app is opened
-  again. The `connectedDevice` service type has no such limit and may fit this app
-  better, but it needs a Play-policy justification.
 * **Sleep:** the service keeps Wi-Fi awake, not the CPU. On some phones, transfers
   slow down or pause while the screen is off for a long time.
 * **Scoped storage:** after a reinstall, Android no longer counts earlier files in

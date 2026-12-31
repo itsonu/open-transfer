@@ -22,10 +22,10 @@ jobs:
           java-version: "17"
 
       # Chaquopy runs pip and compiles .pyc files with a build-machine Python whose
-      # major.minor must match the app's (3.12). It finds `python3.12` on the PATH.
+      # major.minor must match the app's (3.13). It finds `python3.13` on the PATH.
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
       - uses: gradle/actions/setup-gradle@v5
         with:

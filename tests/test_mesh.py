@@ -220,14 +220,14 @@ def test_big_file_reaches_another_device_in_chunks(make_node: NodeFactory) -> No
     wait_for(lambda: target_states(alice, job) == {"Bravo": "done"})
 
 
-def send_in_chunks(client: Client, job: str, payload: bytes, upload_id: str) -> Any:
+def send_in_chunks(client: Client, job: str, payload: bytes, upload_id: str, index: int = 0) -> Any:
     piece = 2 * 1024 * 1024
     result: Any = None
     for start in range(0, len(payload), piece):
         chunk = payload[start : start + piece]
         status, result = client(
             "PUT",
-            f"/api/send/{job}/files/0",
+            f"/api/send/{job}/files/{index}",
             data=chunk,
             headers={
                 "Content-Range": f"bytes {start}-{start + len(chunk) - 1}/{len(payload)}",
@@ -237,6 +237,24 @@ def send_in_chunks(client: Client, job: str, payload: bytes, upload_id: str) -> 
         last = start + len(chunk) == len(payload)
         assert status in ({200, 201} if last else {308}), result
     return result
+
+
+def test_progress_counts_every_big_file_so_far(make_node: NodeFactory) -> None:
+    # Seen on a phone: after a few big files the sender read "57 MB of 2.4 GB"
+    # with 600 MB already on the Mac, as each big file restarted the count.
+    a, b = make_node("Alpha"), make_node("Bravo")
+    connect(a, b)
+    alice, bob = owner(a), owner(b)
+    first, second = os.urandom(5_000_000), os.urandom(5_000_000)
+    job = send(
+        alice, [device_id(alice, "Bravo")], [("a.mp4", first), ("b.mp4", second), ("c.txt", b"end")]
+    )
+    assert bob("POST", f"/api/incoming/{incoming(bob)['id']}/accept")[0] == 200
+    wait_for(lambda: target_states(alice, job) == {"Bravo": "accepted"})
+    send_in_chunks(alice, job, first, "u-first", 0)
+    send_in_chunks(alice, job, second, "u-second", 1)
+    sent = next(j for j in alice.state()["outgoing"] if j["id"] == job)["targets"][0]["sent"]
+    assert sent == len(first) + len(second)
 
 
 def test_resuming_a_finished_chunked_send_does_not_start_over(make_node: NodeFactory) -> None:
@@ -545,7 +563,7 @@ def test_unpair_removes_trust(make_node: NodeFactory) -> None:
 
 
 def test_forged_signature_is_not_trusted(make_node: NodeFactory) -> None:
-    a, b = make_node("Alpha"), make_node("Bravo")
+    a, b = make_node("Alpha"), make_node("Bravo", encrypted_only=False)  # a plain offer reaches it
     alice = owner(a)
     code = show_code(b)
     alice("POST", "/api/pair", {"code": code, "address": f"127.0.0.1:{b.port}"})
@@ -637,6 +655,35 @@ def test_visitor_sends_to_the_app_owner(make_node: NodeFactory) -> None:
     wait_for(lambda: target_states(phone, job) == {"Alpha": "accepted"})
     assert upload(phone, job, 0, b"img")[0] == 200
     assert (Path(a.config.storage_dir) / "selfie.jpg").read_bytes() == b"img"
+
+
+def test_the_owner_sees_a_visitors_big_file_arriving(make_node: NodeFactory) -> None:
+    # A 35 GB file from a Windows browser read "Waiting for Windows PC…" on the Mac
+    # for its whole upload: the pieces wait in the app until the last one is in.
+    a = make_node("Alpha")
+    pc = visitor(a, "Windows PC", form="computer", platform="windows")
+    payload = os.urandom(5_000_000)
+    job = send(pc, [a.mesh.id], [("film.mkv", payload)])
+    offer = incoming(owner(a))
+    owner(a)("POST", f"/api/incoming/{offer['id']}/accept")
+    wait_for(lambda: target_states(pc, job) == {"Alpha": "accepted"})
+    piece = payload[: 2 * 1024 * 1024]
+    status, _ = pc(
+        "PUT",
+        f"/api/send/{job}/files/0",
+        data=piece,
+        headers={
+            "Content-Range": f"bytes 0-{len(piece) - 1}/{len(payload)}",
+            "X-Upload-Id": "u-pc",
+        },
+    )
+    assert status == 308
+    arriving = next(s for s in owner(a).state()["incoming"] if s["id"] == offer["id"])
+    assert arriving["received"] == len(piece)
+    assert arriving["files"][0]["received"] == len(piece)
+    # And the browser's own readout: it showed "0 bytes of 35 GB" while sending.
+    sending = next(j for j in pc.state()["outgoing"] if j["id"] == job)
+    assert sending["targets"][0]["sent"] == len(piece)
 
 
 def test_visitor_paired_by_qr_code_is_auto_accepted(make_node: NodeFactory) -> None:
@@ -754,6 +801,15 @@ def test_hello_through_a_local_tunnel_keeps_the_real_address(make_node: NodeFact
     a.mesh.handle_hello(info, "127.0.0.1")
     assert a.mesh._peers[b.mesh.id].host == "192.168.1.50"
     a.mesh.handle_hello(info, "192.168.1.77")  # it really moved: follow it
+    assert a.mesh._peers[b.mesh.id].host == "192.168.1.77"
+
+
+def test_an_announcement_from_a_new_address_moves_the_device(make_node: NodeFactory) -> None:
+    # A phone's Wi-Fi lease changed (N1): its next announcement is where it is now.
+    a, b = make_node("Alpha"), make_node("Bravo")
+    info = b.mesh.self_info(include_visitors=False)
+    a.mesh._upsert_peer(info, "192.168.1.50")
+    a.mesh._on_packet({"type": "announce", **info}, "192.168.1.77")
     assert a.mesh._peers[b.mesh.id].host == "192.168.1.77"
 
 
@@ -930,3 +986,18 @@ def test_only_the_two_ends_can_exchange_connection_messages(make_node: NodeFacto
     )
     assert forged[0] == 404
     assert _signals(tablet) == []
+
+
+def test_housekeeping_that_races_a_stop_ends_quietly(make_node: NodeFactory) -> None:
+    # Windows CI: the round after stop() hit the shut-down executor and crashed the thread.
+    node = make_node("Alpha")
+    mesh = node.mesh
+
+    def late_round() -> None:
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+    mesh._housekeeping = late_round  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        mesh._run_housekeeping()  # not stopping: a real error, still raised
+    mesh._stop.set()
+    mesh._run_housekeeping()

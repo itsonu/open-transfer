@@ -109,6 +109,7 @@
 
       <!-- Main view -->
       <div class="view" id="main-view" hidden>
+        <h1 class="visually-hidden">Send and receive files</h1>
         <section class="nearby" id="nearby" aria-labelledby="nearby-title">
           <div class="me-line">
             <span class="me-icon" id="me-icon" aria-hidden="true"></span>
@@ -118,6 +119,7 @@
                 <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
               </button>
               <span class="me-status" id="me-status"></span>
+              <button class="btn btn-tinted btn-small me-allow" type="button" id="me-allow" hidden>Allow on this network</button>
             </div>
           </div>
           <div class="section-head">
@@ -136,21 +138,28 @@
           <div class="nearby-empty card" id="nearby-empty">
             <div class="radar" aria-hidden="true"><span></span><span></span><span></span>
               <svg class="icon"><use href="#i-wifi"/></svg></div>
-            <h3>Looking for devices…</h3>
+            <h3 id="nearby-empty-title">Looking for devices…</h3>
             <p class="muted" id="nearby-empty-text">Open Open Transfer on your other devices — they’ll appear here.</p>
-            <button class="btn btn-tinted js-add-device" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#i-qr"/></svg><span>Add a device</span>
-            </button>
+            <details class="nearby-help" id="nearby-help">
+              <summary>Not seeing a device?</summary>
+              <ul>
+                <li>Both devices are on the same Wi‑Fi, and it isn’t a guest network.</li>
+                <li>Open Transfer is open on the other device.</li>
+                <li>A VPN is off on either device.</li>
+                <li>A firewall isn’t blocking Open Transfer. Windows asks the first time: choose <em>Private networks</em>.</li>
+                <li>Still nothing? Use <b>Add device</b> above and enter its code or address.</li>
+              </ul>
+            </details>
           </div>
         </section>
 
         <section class="send" id="send-section" aria-labelledby="drop-title">
           <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-describedby="drop-hint">
             <div class="drop-icon" aria-hidden="true"><svg class="icon"><use href="#i-upload"/></svg></div>
-            <h1 class="drop-title" id="drop-title">
+            <h2 class="drop-title" id="drop-title">
               <span class="only-pointer" id="drop-title-pointer">Drop files to send</span>
               <span class="only-touch" id="drop-title-touch">Send files</span>
-            </h1>
+            </h2>
             <p class="drop-sub">
               <span class="only-pointer">or <span class="link-like">choose from your computer</span></span>
               <span class="only-touch"><span class="link-like">Tap to choose photos or files</span></span>
@@ -162,6 +171,32 @@
             <input type="file" id="file-input" multiple hidden>
             <input type="file" id="folder-input" hidden webkitdirectory>
           </div>
+          <label class="keep-place" id="keep-place-row" hidden><input type="checkbox" id="keep-place"> Keep where photos and videos were taken</label>
+        </section>
+
+        <section class="watch" id="watch-section" aria-labelledby="watch-title" hidden>
+          <div class="section-head">
+            <h2 id="watch-title">Watch on another device</h2>
+            <span class="section-meta" id="watch-meta"></span>
+            <button class="btn btn-tinted btn-small" id="watch-pick" type="button" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg><span>Choose a video…</span>
+            </button>
+          </div>
+          <div class="card watch-card" id="watch-card" hidden>
+            <video id="watch-player" controls preload="metadata" playsinline></video>
+            <div class="watch-card-body">
+              <div class="watch-card-text">
+                <strong id="watch-card-name"></strong>
+                <span class="muted" id="watch-card-note"></span>
+              </div>
+              <div class="watch-card-actions">
+                <button class="btn btn-primary" id="watch-share" type="button">Share to watch</button>
+                <button class="btn btn-plain" id="watch-cancel" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
+          <p class="muted watch-hint" id="watch-hint" hidden></p>
+          <ul class="list card" id="watch-list" hidden></ul>
         </section>
 
         <section class="transfers" id="activity" aria-label="Transfers" hidden>
@@ -325,6 +360,10 @@
       <span>Files stay on your network</span>
       <span aria-hidden="true">·</span>
       <a href="https://github.com/itsonu/open-transfer" rel="noopener" target="_blank">Open source</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://itsonu.github.io/open-transfer/privacy.html" rel="noopener" target="_blank">Privacy policy</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://itsonu.github.io/open-transfer/terms.html" rel="noopener" target="_blank">Terms</a>
     </footer>
   </div>
 
@@ -341,8 +380,12 @@
       <div class="send-bar-info">
         <span class="send-bar-files" id="send-bar-files"></span>
         <span class="send-bar-to" id="send-bar-to"></span>
+        <label class="send-fast" id="send-fast-row" hidden title="Skips the encryption: faster on a very fast link (2.5/10 Gb Ethernet, Thunderbolt). The other device is asked first.">
+          <input type="checkbox" id="send-fast"> Fast: send without encryption
+        </label>
       </div>
       <div class="send-bar-actions">
+        <button class="btn btn-plain btn-small" id="send-preview" type="button" hidden>Preview</button>
         <button class="btn btn-plain btn-small" id="send-clear" type="button">Clear</button>
         <button class="btn btn-tinted" id="send-pick" type="button">
           <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Add files</span>
@@ -388,30 +431,35 @@
         </button>
       </div>
       <p class="pin-note" id="pin-note" hidden>PIN <strong id="pin-note-value"></strong> — a browser that scans the QR code above in the next 10 minutes gets in without it. The code never contains the PIN.</p>
+      <p class="pin-note" id="tls-note" hidden>HTTPS: a browser warns once, because this certificate is this device’s own. Check its SHA-256 fingerprint in the browser’s certificate details: <strong id="tls-note-value"></strong></p>
       <button class="btn btn-plain btn-block" type="button" id="share-url-button" hidden>
         <svg class="icon" aria-hidden="true"><use href="#i-share"/></svg><span>Share link…</span>
       </button>
-      <details class="other-urls" id="other-urls" hidden>
-        <summary>Other addresses</summary>
-        <ul id="other-url-list"></ul>
-      </details>
-      <div class="invite-block" id="invite-block" hidden>
-        <div class="invite-head">
-          <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
-          <span>Guest link</span>
-          <span class="muted" id="invite-expiry"></span>
-        </div>
-        <p class="muted invite-note">Single use, expires in 10 min — lets one guest in past the PIN, then dies.</p>
-        <div class="url-field" id="invite-field" hidden>
-          <code id="invite-url" class="url-text"></code>
-          <button class="btn btn-tinted btn-small" type="button" id="invite-copy">
-            <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span>
+      <details class="more-options">
+        <summary>More options</summary>
+        <label class="enc-only pin-note" id="enc-only-row" hidden><input type="checkbox" id="enc-only"> Encrypted transfers only: don’t send to or take files from apps that can’t encrypt (older versions)</label>
+        <details class="other-urls" id="other-urls" hidden>
+          <summary>Other addresses</summary>
+          <ul id="other-url-list"></ul>
+        </details>
+        <div class="invite-block" id="invite-block" hidden>
+          <div class="invite-head">
+            <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+            <span>Guest link</span>
+            <span class="muted" id="invite-expiry"></span>
+          </div>
+          <p class="muted invite-note">Single use, expires in 10 min — lets one guest in past the PIN, then dies.</p>
+          <div class="url-field" id="invite-field" hidden>
+            <code id="invite-url" class="url-text"></code>
+            <button class="btn btn-tinted btn-small" type="button" id="invite-copy">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span>
+            </button>
+          </div>
+          <button class="btn btn-tinted btn-block" type="button" id="invite-new">
+            <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>New guest link…</span>
           </button>
         </div>
-        <button class="btn btn-tinted btn-block" type="button" id="invite-new">
-          <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>New guest link…</span>
-        </button>
-      </div>
+      </details>
     </div>
     <div data-panel="enter" id="panel-enter" role="tabpanel" hidden>
       <p class="muted">Enter the code shown in Open Transfer on the other device. Paired devices can send to each other without asking.</p>
@@ -445,6 +493,7 @@
     <div class="incoming-avatar" id="incoming-avatar" aria-hidden="true"></div>
     <h2 id="incoming-title" tabindex="-1" autofocus>Someone wants to send you files</h2>
     <p class="muted" id="incoming-sub"></p>
+    <p class="incoming-fast" id="incoming-fast" role="alert" hidden>Sent without encryption (fast mode): anyone on this network could read it. Accept only if you trust this network.</p>
     <ul class="incoming-files" id="incoming-files"></ul>
     <fieldset class="incoming-dupes" id="incoming-dupes" hidden>
       <legend id="incoming-dupes-text"></legend>
