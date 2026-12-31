@@ -130,7 +130,9 @@ These power the device grid. "Owner" means a request from the device itself
 | `POST /api/send` `{to: [ids], files: [{name, size, mime}]}` | anyone | Offer files to devices → `201 {job}` |
 | `PUT /api/send/<job>/files/<n>` | job creator | The file's bytes (`Content-Length` required), streamed to every receiver that accepted. Big files arrive as `Content-Range` chunks (see above) staged under `relay-chunks/`, then fanned out when complete |
 | `GET /api/send/<job>/files/<n>/status?upload_id=…` | job creator | Staged bytes/ranges for one chunked file (resume + pause support) |
-| `POST /api/invites` `{}` → `{token, url, expires_in}` · `GET /api/invites` | owner | Mint a single-use guest link (`/?invite=…`): lets one visitor past the PIN as a trusted guest, then expires (10 min default) |
+| `POST /api/invites` `{}` → `{token, url, expires_in}` · `GET /api/invites` | owner | Mint a single-use guest link (`/?invite=…`): lets one visitor past the PIN for a day, as a guest. The link works once, within 10 minutes by default (`ttl`: 60–3600 s). A guest isn't paired: their files ask first |
+| `DELETE /api/invites/<token>` | owner | Cancel a guest link nobody has used yet (`404` if it was used or has run out) |
+| `GET /api/guests` → `{guests: [{id, name, until}]}` · `DELETE /api/guests/<id>` | owner | Who is here as a guest, and until when (Unix time) / sign one out now and stop what they're sending |
 | `DELETE /api/send/<job>` · `DELETE /api/send/<job>/targets/<id>` | job creator | Cancel everything / one receiver |
 | `POST /api/send/<job>/retry` `{to?: [ids]}` | job creator | Re-offer the job's files to declined/failed/expired targets → `201 {job}` (receiver is asked again) |
 

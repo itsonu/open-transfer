@@ -982,6 +982,25 @@ def register(
         owner_only()
         return jsonify(mesh.invite_info())
 
+    @app.delete("/api/invites/<token>")
+    def ui_invite_cancel(token: str) -> Response:
+        owner_only()
+        if not mesh.cancel_invite(token):
+            raise MeshError(404, "not_found", "That link was already used or has run out.")
+        return jsonify({"ok": True})
+
+    @app.get("/api/guests")
+    def ui_guests() -> Response:
+        owner_only()
+        return jsonify({"guests": mesh.guests()})
+
+    @app.delete("/api/guests/<visitor_id>")
+    def ui_guest_remove(visitor_id: str) -> Response:
+        owner_only()
+        if not mesh.remove_guest(visitor_id):
+            raise MeshError(404, "not_found", "That guest isn’t here any more.")
+        return jsonify({"ok": True})
+
 
 def _clean_origin(origin: dict[str, Any], sender: dict[str, Any]) -> dict[str, Any]:
     clean: dict[str, Any] = {

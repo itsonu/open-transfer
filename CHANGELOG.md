@@ -17,6 +17,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - When this device can't play a video (often `.mkv` in Safari and the Mac app), the message offers another way: open it in another app, or copy a link for a player such as VLC.
 - Back closes a preview instead of leaving the page.
 
+### Security
+- **A guest is now only a guest.** Someone let in by a guest link used to count as one of your paired devices, for 30 days or more. Now their files ask first, and they're signed out one day after using the link, however often they visit. Each link also keeps its own time limit: a new link could get an older one's.
+- **Guests can be removed and unused guest links canceled**, through the API for now (`DELETE /api/guests/<id>`, `DELETE /api/invites/<token>`). Buttons come with the redesign.
+- Browsers let in by a guest link *before* this version still count as paired: they can't be told apart from your own. Setting a new PIN signs them out, until they're given it.
+- Without a PIN the page is open to anyone on the Wi‑Fi, so there the one-day limit and removing a guest end the invitation, not the visit. Their files ask first either way.
+
 ## [4.1.2] — 2026-12-30
 
 ### Added

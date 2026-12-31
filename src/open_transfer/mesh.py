@@ -96,6 +96,7 @@ PEER_STALE = 15.0  # an app we haven't heard from for this long is "not nearby"
 PEER_FORGET = 120.0  # …and is dropped from the list (paired apps stay, greyed out)
 VISITOR_STALE = 25.0  # browsers poll every 1.5 s, hidden tabs every 10 s
 VISITOR_FORGET = 24 * 3600.0
+GUEST_TTL = 24 * 3600.0  # a guest is signed out this long after using their link
 HELLO_EVERY = 6.0
 NETWORK_CHECK_EVERY = 60.0  # how often Windows is asked whether the Wi-Fi is "Public"
 HELLO_TIMEOUT = 3.0  # seconds a hello may take before we give up on it
@@ -358,6 +359,14 @@ class Mesh:
         self._relay_chunks = ChunkSessions(state / "relay-chunks")
         self._relay_meta: dict[str, dict[str, object]] = {}
         self._invites: dict[str, dict[str, object]] = {}
+        # Let in by a link: visitor id → {name, until}. Here and not in their cookie, so
+        # they can be removed, and so visiting again doesn't make it last longer.
+        self._guests_path = state / "guests.json"
+        self._guests: dict[str, dict[str, Any]] = {
+            key: {"name": clean_name(item.get("name")), "until": float(item["until"])}
+            for key, item in _read_json(self._guests_path).items()
+            if isinstance(item, dict) and isinstance(item.get("until"), (int, float))
+        }
         self._lock = threading.RLock()
         self._peers: dict[str, Peer] = {}
         self._visitors: dict[str, Visitor] = {}
@@ -855,6 +864,10 @@ class Mesh:
             visitor.address = address
             visitor.trusted, visitor.secure = trusted, secure
             visitor.last_seen = time.monotonic()
+            guest = self._guests.get(visitor_id)
+            if guest and guest["name"] != name:
+                guest["name"] = name
+                self._save_guests()
         if changed:
             self._bump()
         return visitor
@@ -1496,7 +1509,8 @@ class Mesh:
                 visitor = self._visitors.get(target)
             if visitor is None or not visitor.online:
                 raise MeshError(404, "not_here", "That device isn’t connected anymore.")
-        if owner_target and self.config.paired_only and not paired:
+        guest = local and self.is_guest(str(origin.get("id")))  # invited: may ask
+        if owner_target and self.config.paired_only and not paired and not guest:
             raise MeshError(
                 403, "paired_only", f"{self.identity.name} only accepts files from paired devices."
             )
@@ -2722,7 +2736,8 @@ class Mesh:
     # after one use). Invite links extend that idea to browsers: the owner
     # mints a single-use URL (``/?invite=…``) that lets exactly one visitor
     # in — even past the PIN — then expires. Handy for guests: no PIN to read
-    # out loud, no lingering access after they leave.
+    # out loud, no lingering access after they leave. A guest isn't paired: their
+    # files ask first, and they're signed out after GUEST_TTL or when removed.
 
     def create_invite(self, *, ttl: float = 600.0, single_use: bool = True) -> dict[str, Any]:
         import secrets as _secrets
@@ -2733,8 +2748,7 @@ class Mesh:
             # Prune expired/used tokens so the dict can't grow forever.
             for key, inv in list(self._invites.items()):
                 created = float(str(inv.get("created", 0)))
-                ttl = float(str(inv.get("ttl", 600)))
-                if inv.get("used") or now - created > ttl:
+                if inv.get("used") or now - created > float(str(inv.get("ttl", 600))):
                     self._invites.pop(key, None)
             self._invites[token] = {
                 "created": now,
@@ -2761,6 +2775,59 @@ class Mesh:
             if inv.get("single_use"):
                 inv["used"] = True
             return True
+
+    def cancel_invite(self, token: str) -> bool:
+        """The link stops working. False if it was used or had already run out."""
+        with self._lock:
+            live = self.redeem_invite(token)
+            self._invites.pop(token, None)
+        return live
+
+    def add_guest(self, visitor_id: str, name: str) -> None:
+        with self._lock:
+            self._guests[visitor_id] = {"name": name, "until": time.time() + GUEST_TTL}
+            self._save_guests()
+
+    def is_guest(self, visitor_id: str) -> bool:
+        with self._lock:
+            guest = self._guests.get(visitor_id)
+            return guest is not None and guest["until"] > time.time()
+
+    def guests(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {"id": key, "name": guest["name"], "until": round(guest["until"])}
+                for key, guest in self._guests.items()
+                if self.is_guest(key)
+            ]
+
+    def forget_guest(self, visitor_id: str) -> bool:
+        """They signed out, or were let in another way (the PIN, or pairing)."""
+        with self._lock:
+            found = self.is_guest(visitor_id)
+            if self._guests.pop(visitor_id, None):
+                self._save_guests()
+        return found
+
+    def remove_guest(self, visitor_id: str) -> bool:
+        """The owner ends a guest's visit: signed out, and what they were sending stops."""
+        if not self.forget_guest(visitor_id):
+            return False
+        with self._lock:
+            self._visitors.pop(visitor_id, None)
+        for job in self._jobs_snapshot():
+            if job.owner == visitor_id and not job.finished:
+                self.cancel_job(job.id, visitor_id, quiet=True)
+        self._bump()
+        return True
+
+    def _save_guests(self) -> None:
+        now = time.time()
+        self._guests = {k: g for k, g in self._guests.items() if g["until"] > now}
+        try:
+            write_private(self._guests_path, self._guests)
+        except OSError:
+            log.warning("Could not save guests to %s", self._guests_path)
 
     def invite_info(self) -> dict[str, Any]:
         with self._lock:

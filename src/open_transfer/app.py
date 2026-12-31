@@ -137,7 +137,18 @@ def create_app(config: Config | None = None) -> Flask:
             return False
 
     def is_authenticated() -> bool:
-        return not config.pin or is_owner() or session.get("pin") == pin_digest
+        return (
+            not config.pin
+            or is_owner()
+            or session.get("pin") == pin_digest
+            or mesh.is_guest(session.get("wid", ""))
+        )
+
+    def let_in() -> None:
+        """They know the PIN (or scanned the QR code): this browser stays signed in."""
+        session.permanent = True
+        session["pin"] = pin_digest
+        mesh.forget_guest(session.get("wid", ""))
 
     def current_viewer() -> Viewer:
         if is_owner():
@@ -237,8 +248,7 @@ def create_app(config: Config | None = None) -> Flask:
             return wait
         if pin_matches(config.pin, supplied):
             limiter.reset(client_id())
-            session.permanent = True
-            session["pin"] = pin_digest
+            let_in()
             return True
         log.warning("Wrong PIN from %s", client_id())
         return False
@@ -380,8 +390,7 @@ def create_app(config: Config | None = None) -> Flask:
             if supplied is not None and config.pin and not is_authenticated():
                 check_pin(supplied)
             if join and config.pin and not is_authenticated() and join_token_valid(join):
-                session.permanent = True
-                session["pin"] = pin_digest
+                let_in()
             if (
                 pair
                 and not is_owner()
@@ -390,12 +399,14 @@ def create_app(config: Config | None = None) -> Flask:
             ):
                 session.permanent = True
                 session["wtrust"] = mesh.id
-            if invite and not is_owner() and mesh.redeem_invite(invite):
-                # Single-use guest link: past the PIN and trusted like a
-                # paired device, then dead — no lingering access.
-                session.permanent = True
-                session["pin"] = pin_digest
-                session["wtrust"] = mesh.id
+                mesh.forget_guest(session.get("wid", ""))
+            # In already, and to stay: this browser doesn't need the link, nor use it up.
+            stays = session.get("pin") == pin_digest if config.pin else current_viewer().trusted
+            if invite and not is_owner() and not stays and mesh.redeem_invite(invite):
+                # Single-use guest link: past the PIN for a day, but not paired.
+                session.pop("wtrust", None)
+                current = current_viewer()  # gives this browser its id
+                mesh.add_guest(current.id, current.name)
             return redirect(url_for("index"))
         return render_template("index.html", info=server_info(), version=__version__)
 
@@ -446,6 +457,7 @@ def create_app(config: Config | None = None) -> Flask:
 
     @app.post("/api/logout")
     def logout() -> Response:
+        mesh.forget_guest(session.get("wid", ""))
         session.clear()
         return jsonify({"authenticated": False})
 
