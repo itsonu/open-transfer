@@ -145,6 +145,24 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    /**
+     * "Folder": not through the page's file input, because WebView asks for a folder exactly as
+     * it asks for several files, and takes none back ([Chrome.onShowFileChooser]).
+     */
+    private val pickFolder =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree == null) return@registerForActivityResult // canceled
+            thread(name = "ot-pick-folder", isDaemon = true) {
+                val picked = try {
+                    SharedFiles.folder(applicationContext, tree)
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "Couldn't read the chosen folder", e)
+                    "{\"error\":\"unreadable\"}"
+                }
+                main.post { tellPage("ot-folder-picked", picked) }
+            }
+        }
+
     /** A video filling the screen (its own full-screen button); Back leaves it. */
     private var fullScreen: View? = null
     private var leaveFullScreen: WebChromeClient.CustomViewCallback? = null
@@ -763,6 +781,20 @@ class MainActivity : ComponentActivity() {
                     pickVideo.launch(arrayOf("video/*"))
                 } catch (e: ActivityNotFoundException) {
                     toast(R.string.no_file_picker)
+                }
+            }
+        }
+
+        /** Answers with "ot-folder-picked" once a folder is chosen. An app without this hides Folder. */
+        @JavascriptInterface
+        fun pickFolder() {
+            main.post {
+                withMediaLocation {
+                    try {
+                        pickFolder.launch(null)
+                    } catch (e: ActivityNotFoundException) {
+                        toast(R.string.no_file_picker)
+                    }
                 }
             }
         }

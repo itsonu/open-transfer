@@ -7,6 +7,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ### Added
 - **Watch a video from a paired device, without a download.** A video shared on one device now appears by itself under **Watch** on your paired devices, and one tap plays it there, in the app. Only the parts being played cross the network, end-to-end encrypted, and no copy is kept. Before, only a browser that opened the device's address could watch; between two apps the file had to be sent. Both devices need this version. Checked between two apps on one Mac (in Chromium, Chrome and the Mac app's web view, with a 284 MB film: skipping 20 minutes ahead, and playing on after a 75 s pause) and both ways with the Android app on an emulator. Not checked with two real devices over Wi‑Fi, in Safari, on Windows or Linux, or with HEVC films.
 - **Android: share a video to watch.** **Share a video…** opens Android's picker; the video plays from where it is. (One that is only in the cloud can't be shared this way.)
+- **Android: send a folder.** **Folder**, in the **…** beside Choose files, opens Android's folder picker. The folder goes as one ZIP with its subfolders, as from a computer; anything in it that can't be read is counted in a message. Checked on an Android 15 emulator, not on a phone.
 - **Full screen for videos** in the Android app and in the Mac app's window. On Android the screen stays on, and Back leaves full screen.
 
 ### Changed
@@ -15,7 +16,6 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **A simpler Send screen.** Your devices, one **Choose files** button, and the newest file that arrived. What was spread over each tile (star, quick send, pairing) is in its **…** menu; text and folders are in the **…** beside Choose files. Tapping a device only selects it: the send bar opens when something is waiting to be sent. A device you haven't paired says so; a paired one shows nothing extra.
 - **This device**, behind the sliders at the top: its name, notifications, clipboard sync, start at login, and your paired devices and guests, each with **Remove**.
 - **A problem is one sentence with one button**, at the top of Send: this device can't be reached, or the connection to it is lost.
-- **Android: Folder is no longer offered in the app.** Its picker is the one for files, which can't choose a folder.
 - Back also closes sheets, the topmost first.
 - **Watch is a section of its own on every device**, no longer mixed into *Sent to you*. **Choose a video…** is now **Share a video…**.
 - “Received” messages for a video offer **Play**.
