@@ -4,10 +4,12 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [4.2.0] — 2027-01-02
+
 ### Added
-- **Shelf: open a file on your other devices without sending it.** **Add** files under **Shelf** and choose which paired devices can open them. They appear there under **From my devices**, with one button: Play or Open. Each row says who can open the file, or “Open on 2 devices” while it is being read. The file stays where it is; only the parts being read cross the network, end-to-end encrypted. If its device falls asleep in the middle of a film, the film waits (“Paused. MacBook Pro is asleep.”) and carries on by itself. Both devices need this version. Checked between three apps on one Mac, not with real devices over Wi‑Fi.
+- **Shelf: open a file on your other devices without sending it.** **Add** files under **Shelf** and choose which paired devices can open them. They appear there under **From my devices**, with one button: Play or Open. Each row says who can open the file, or “Open on 2 devices” while it is being read. The file stays where it is; only the parts being read cross the network, end-to-end encrypted. If its device falls asleep in the middle of a film, the film waits (“Paused. MacBook Pro is asleep.”) and carries on by itself. Both devices need this version. Checked between three apps on one Mac, and between an Android phone and a Mac over Wi‑Fi.
 - **Watch a video from a paired device, without a download.** A video shared on one device now appears by itself under **Watch** on your paired devices, and one tap plays it there, in the app. Only the parts being played cross the network, end-to-end encrypted, and no copy is kept. Before, only a browser that opened the device's address could watch; between two apps the file had to be sent. Both devices need this version. Checked between two apps on one Mac (in Chromium, Chrome and the Mac app's web view, with a 284 MB film: skipping 20 minutes ahead, and playing on after a 75 s pause) and both ways with the Android app on an emulator. Not checked with two real devices over Wi‑Fi, in Safari, on Windows or Linux, or with HEVC films.
-- **Android: add files to the Shelf.** **Add** opens Android's picker, and the files open from where they are, also after the app or the phone restarts. (One that is only in the cloud can't be added.) Checked on an Android 15 emulator, not on a phone.
+- **Android: add files to the Shelf.** **Add** opens Android's picker, and the files open from where they are, also after the app or the phone restarts. (One that is only in the cloud can't be added.)
 - **Android: share a video to watch.** **Share a video…** opens Android's picker; the video plays from where it is. (One that is only in the cloud can't be shared this way.)
 - **Android: send a folder.** **Folder**, in the **…** beside Choose files, opens Android's folder picker. The folder goes as one ZIP with its subfolders, as from a computer; anything in it that can't be read is counted in a message. Checked on an Android 15 emulator, not on a phone.
 - **Full screen for videos** in the Android app and in the Mac app's window. On Android the screen stays on, and Back leaves full screen.
@@ -351,7 +353,8 @@ The project is now **Open Transfer**: a rewrite of the original Flask "File Tran
 ### Removed
 - Unrelated packet-sniffing and network-scanning scripts (`get.py`, `get2.py`, `scan.py`), the duplicate `backup.py`, the unused Tkinter import and IDE settings.
 
-[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.1.2...HEAD
+[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/itsonu/open-transfer/compare/v4.1.2...v4.2.0
 [4.1.2]: https://github.com/itsonu/open-transfer/compare/v4.1.1...v4.1.2
 [4.1.1]: https://github.com/itsonu/open-transfer/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/itsonu/open-transfer/compare/v4.0.0...v4.1.0
