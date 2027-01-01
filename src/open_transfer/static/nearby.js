@@ -33,6 +33,7 @@ export const mesh = {
   stagedUrls: new Map(), // staged File -> object URL (thumbnail, preview)
   queue: [], // sends waiting their turn: { qid, ids, files, id }
   starting: 0, // sends being created right now (they count against the limit)
+  sends: 0, // how many sends this page has made
   sending: false, // Send was pressed and the app hasn't answered yet
 };
 
@@ -96,8 +97,10 @@ export async function announceSelf() {
 // ----------------------------------------------------------------- state
 
 export async function fetchState() {
+  const { sends } = mesh;
   const headers = mesh.etag ? { "If-None-Match": `"${mesh.etag}"` } : {};
   const result = await api("/api/state", { headers });
+  if (sends !== mesh.sends) return fetchState(); // asked before a send that's here now: it would look lost
   if (!result.notModified) {
     mesh.etag = (result.res.headers.get("ETag") || "").replace(/^W\//, "").replace(/"/g, "") || null;
     mesh.data = result.data;
@@ -928,6 +931,7 @@ async function startSend(ids, files, { queued = false, id = sendId(ids, files) }
   if (mesh.jobs.has(data.job.id)) return true;
   const job = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhrs: new Map(), finishedAt: 0 };
   mesh.jobs.set(job.id, job);
+  mesh.sends += 1;
   const picture = files.find((f) => isImage(f) && f.size <= 25_000_000);
   if (picture) {
     makeThumb(picture.url || picture).then((thumb) => {
@@ -1357,6 +1361,7 @@ async function retryJob(job, onlyTarget = null) {
     if (mesh.jobs.has(data.job.id)) return;
     const fresh = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhrs: new Map(), finishedAt: 0, retried: true, thumb: job.thumb };
     mesh.jobs.set(fresh.id, fresh);
+    mesh.sends += 1;
     mesh.data.outgoing.push(data.job);
     toast(ids.length === 1 ? `Asking ${deviceName(ids[0])} again…` : `Asking ${ids.length} devices again…`, { icon: "retry" });
   } catch {

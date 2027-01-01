@@ -116,6 +116,48 @@ def test_retry_asks_once(devices: list[Server], page, second_page, trouble: str)
     expect(page.locator(".job")).to_have_count(1)
 
 
+# One answer to "what's new?" is from before the send, and arrives just after it.
+LATE_NEWS = """(until) => {
+  const real = window.fetch;
+  let release;
+  const sent = new Promise((resolve) => (release = resolve));
+  window.held = 0;
+  window.fetch = async (url, init) => {
+    if (url === "/api/state" && !window.held) {
+      window.held = 1;
+      const old = await real(url);
+      window.held = 2;
+      await sent;
+      return old;
+    }
+    const res = await real(url, init);
+    if (url.endsWith(until)) setTimeout(release, 100);
+    return res;
+  };
+}"""
+
+
+@pytest.mark.parametrize("press", ["/api/send", "/retry"])
+def test_old_news_does_not_end_a_new_send(
+    devices: list[Server], page, second_page, press: str
+) -> None:  # type: ignore[no-untyped-def]
+    """The send wasn't in it yet, so the page gave up: "Accepted", and nothing was ever sent."""
+    choose(page, devices[0])
+    second_page.goto(devices[1].url)
+    button = page.locator("#send-go")
+    if press == "/retry":
+        button.click()
+        second_page.locator("#incoming-decline").click(timeout=10_000)
+        button = page.get_by_role("button", name="Retry sending notes.txt").first
+        expect(button).to_be_visible(timeout=10_000)
+    page.evaluate(LATE_NEWS, press)
+    page.wait_for_function("() => window.held === 2", timeout=15_000)
+    button.click()
+    second_page.locator("#incoming-accept").click(timeout=10_000)
+    expect(page.locator(".job-target-state")).to_contain_text("Delivered", timeout=10_000)
+    assert [p.name for p in devices[1].root.glob("notes*")] == ["notes.txt"]
+
+
 def test_a_double_click_on_download_saves_once(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
     ip = network.primary_ip()
     if not ip:

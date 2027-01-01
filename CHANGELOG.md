@@ -43,6 +43,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - A browser's own sends say “Via” the app they go through, not “Direct”.
 - macOS: with `--no-window`, the sharing dialog closes when the app is ended.
 - **macOS: the app keeps its speed with its window hidden.** macOS slowed it down about 30 seconds after the window was hidden, even in the middle of a transfer, and on a busy Mac other devices waited for its answers.
+- **An accepted send always starts.** On a busy device, a send could stop at “Accepted” and never send anything: an answer from just before the send made the page give up on it, without a word.
 - **A send no longer says “offering” for good** when something other than Open Transfer answers at the device's address. It fails, and can be retried. Adding an address with a line break in it gets a clear message too.
 
 ### Removed
