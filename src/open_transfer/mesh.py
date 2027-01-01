@@ -42,6 +42,7 @@ import secrets
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
@@ -108,6 +109,8 @@ PAIR_CODE_TTL = 600.0
 PAIR_WINDOW = 30.0  # a code works this long after the Add device page last renewed it
 STALL_TIMEOUT = 60.0  # a receiver that takes no data for this long is dropped
 RECONNECT_FOR = 60.0  # a big send keeps trying this long when the link is gone
+FINISH_RATE = 50_000_000  # bytes/s a slow receiver checks and saves a whole file at
+PIECES_AT_ONCE = 3  # of a big file: one by one, the Wi-Fi idles while each is answered
 RECEIVE_IDLE = 600.0  # an incoming transfer with no new bytes for this long has stalled
 CHUNK = 256 * 1024
 MAX_FILES = 1000
@@ -2585,36 +2588,41 @@ class Mesh:
     def _push_chunked(
         self, peer: Peer, delivery: Delivery, path: object, size: int, job: Job, index: int
     ) -> tuple[bool, str, str]:
-        """Send a staged file to one app in 2 MiB pieces, over one connection.
+        """Send a staged file to one app in 2 MiB pieces, PIECES_AT_ONCE on their way.
 
-        A link that drops is tried again for RECONNECT_FOR seconds, from the piece it
+        A link that drops is tried again for RECONNECT_FOR seconds, from the pieces it
         was at. Returns (ok, error, checksum of what was sent)."""
         from pathlib import Path as _Path
 
         from open_transfer.chunks import CHUNK_SIZE as _CHUNK
 
-        src = _Path(str(path))
-        offset = 0
         # Progress counts the whole job: the files before this one, then this one so far.
         before = sum(int(f["size"]) for f in job.files[:index])
         hasher = hashlib.sha256()
-        lost = f"Lost connection to {delivery.target.get('name', 'the receiver')}."
         try:
             cipher = self._send_cipher(delivery, index, size) if delivery.encrypted else None
         except MeshError as exc:
             return False, str(exc), ""
-        moved, give_up, failures = time.monotonic(), 0.0, 0
-        try:
-            with src.open("rb") as fh:
-                while offset < size:
+        lock = threading.Lock()
+        alone = threading.Lock()  # tried again one by one: a very slow link can't carry three
+        moved, sent = time.monotonic(), 0
+        errors: list[str] = []  # the first one ends the send, and stops the other pieces
+
+        def push(offset: int, data: bytes) -> None:
+            nonlocal moved, sent
+            # Content-Range stays in plaintext positions; pieces are whole records.
+            body = cipher.encrypt_range(offset, data) if cipher else data
+            timeout = STALL_TIMEOUT
+            if offset + len(data) == size:  # answered once the whole file is checked and saved
+                timeout = max(timeout, size / FINISH_RATE)
+            give_up, failures = 0.0, 0
+            while True:
+                with alone if failures else contextlib.nullcontext():
+                    if errors:
+                        return
                     if job.canceled or delivery.canceled or self._stop.is_set():
-                        return False, "Canceled", ""
-                    fh.seek(offset)
-                    data = fh.read(min(_CHUNK, size - offset))
-                    if not data:
-                        return False, "Couldn’t read the staged file.", ""
-                    # Content-Range stays in plaintext positions; pieces are whole records.
-                    body = cipher.encrypt_range(offset, data) if cipher else data
+                        errors.append("Canceled")
+                        return
                     try:
                         status, raw = delivery.link.request(
                             peer,
@@ -2627,44 +2635,68 @@ class Mesh:
                                 "Content-Range": f"bytes {offset}-{offset + len(data) - 1}/{size}",
                                 "X-OT-Secret": delivery.remote_secret,
                             },
+                            timeout=timeout,
                             connect_timeout=5.0,
                             blocksize=_CHUNK,
                         )
                     except OSError:
                         status, raw = 0, b""
-                    now = time.monotonic()
-                    if status in (201, 308):
-                        offset += len(data)
-                        delivery.sent = before + offset
+                now = time.monotonic()
+                if status in (201, 308):
+                    with lock:
+                        sent += len(data)
+                        delivery.sent = before + sent
                         job.active = moved = now  # still moving: don't time it out
-                        delivery.reconnecting, failures = False, 0
-                        hasher.update(data)
-                        continue
-                    if status == 410:
-                        delivery.state = CANCELED
-                        return False, "Canceled by the receiver", ""
-                    if status in (400, 403, 404, 409, 413, 507):
-                        try:
-                            payload = json.loads(raw)
-                        except ValueError:
-                            payload = {}
-                        return (
-                            False,
-                            _remote_message(payload, "The receiver rejected the file."),
-                            "",
-                        )
-                    failures += 1
-                    if failures == 1:  # often just a connection the receiver had closed
-                        give_up = max(moved + RECONNECT_FOR, now + 5)
-                        continue
-                    if now >= give_up:
-                        return False, lost, ""
-                    delivery.reconnecting = True
-                    time.sleep(min(0.2 * 2**failures, 2.0))
+                        delivery.reconnecting = False
+                    return
+                if status == 410:
+                    delivery.state = CANCELED
+                    errors.append("Canceled by the receiver")
+                    return
+                if status in (400, 403, 404, 409, 413, 507):
+                    try:
+                        payload = json.loads(raw)
+                    except ValueError:
+                        payload = {}
+                    errors.append(_remote_message(payload, "The receiver rejected the file."))
+                    return
+                failures += 1
+                if failures == 1:  # often just a connection the receiver had closed
+                    give_up = now + 5
+                    continue
+                if now >= max(give_up, moved + RECONNECT_FOR):
+                    name = delivery.target.get("name", "the receiver")
+                    errors.append(f"Lost connection to {name}.")
+                    return
+                delivery.reconnecting = True
+                time.sleep(min(0.2 * 2**failures, 2.0))
+
+        try:
+            with (
+                _Path(str(path)).open("rb") as fh,
+                ThreadPoolExecutor(PIECES_AT_ONCE, "ot-piece") as pool,
+            ):
+                going: deque[Future[None]] = deque()
+                for offset in range(0, size, _CHUNK):
+                    data = fh.read(_CHUNK)
+                    last = offset + len(data) == size
+                    if len(data) < _CHUNK and not last:
+                        errors.append("Couldn’t read the staged file.")
+                    # The last one goes alone: its answer says the whole file is there.
+                    while going and (last or len(going) >= PIECES_AT_ONCE):
+                        going.popleft().result()
+                    if errors:
+                        break
+                    hasher.update(data)
+                    going.append(pool.submit(push, offset, data))
+                for piece in going:
+                    piece.result()
         except OSError:
             return False, "Couldn’t read the staged file.", ""
         finally:
             delivery.reconnecting = False
+        if errors:
+            return False, errors[0], ""
         return True, "", _claimed_digest(hasher)
 
     def receive_chunk(
@@ -2741,13 +2773,22 @@ class Mesh:
             received = store.chunks.append(key, offset, data)
         except (KeyError, ValueError) as exc:
             raise MeshError(400, "bad_range", "Chunk is outside the file.") from exc
-        with self._lock:  # apps send pieces in order: hash as they come
+        status: dict[str, Any] = dict(store.chunks.status(key) or {})
+        part = store.chunks.path(key)
+        with self._lock:  # hash as they come: a few travel together, so not always in order
             if offset == 0:
                 item.hasher, item.hashed = hashlib.sha256(), 0
             if item.hasher is not None and offset == item.hashed:
                 item.hasher.update(data)
                 item.hashed += len(data)
-        status: dict[str, Any] = dict(store.chunks.status(key) or {})
+            ahead = status.get("contiguous", 0) - item.hashed  # those that overtook this one
+            if item.hasher is not None and ahead > 0 and part:
+                with contextlib.suppress(OSError), part.open("rb") as fh:
+                    fh.seek(item.hashed)
+                    while ahead > 0 and (data := fh.read(min(CHUNK, ahead))):
+                        item.hasher.update(data)
+                        item.hashed += len(data)
+                        ahead -= len(data)
         with self._lock:
             item.received = received
         if received < total:

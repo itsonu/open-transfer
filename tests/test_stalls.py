@@ -160,22 +160,22 @@ def test_a_big_send_slower_than_the_idle_limit_still_arrives(
     """The page hands a big file to its own app quickly; the app then takes its time sending."""
     from tests.test_mesh import owner, send_in_chunks
 
-    payload = secrets.token_bytes(9_000_000)  # five pieces from app to app
+    payload = secrets.token_bytes(25_000_000)  # twelve pieces from app to app, three at once
     a, b, job = accepted_but_never_sent(make_node, payload)
     sent, receive, pieces = a.mesh._jobs[job], b.mesh.receive_chunk, 0
 
     def slow(*args: Any, **kwargs: Any) -> Any:
         nonlocal pieces
         pieces += 1
-        sent.created -= RECEIVE_IDLE * 0.3  # this piece took three minutes…
-        sent.active -= RECEIVE_IDLE * 0.3
+        sent.created -= RECEIVE_IDLE * 0.12  # this piece took over a minute…
+        sent.active -= RECEIVE_IDLE * 0.12
         a.mesh._expire_sessions(now=time.monotonic())  # …and housekeeping came by
         return receive(*args, **kwargs)
 
     monkeypatch.setattr(b.mesh, "receive_chunk", slow)
     send_in_chunks(owner(a), job, payload, "slow")
     delivery = sent.deliveries[b.mesh.id]
-    assert (delivery.view_state(), delivery.reason, pieces) == ("done", "", 5)
+    assert (delivery.view_state(), delivery.reason, pieces) == ("done", "", 12)
     assert (Path(b.config.storage_dir) / "trip.mov").read_bytes() == payload
 
 

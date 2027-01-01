@@ -206,13 +206,95 @@ def test_canceling_while_reconnecting_ends_the_send_at_once(pair: Any) -> None:
 # ------------------------------------------------------------ a slow link
 
 
-def test_a_big_file_uses_one_connection_not_one_per_piece(pair: Any) -> None:
+def test_pieces_of_a_big_file_travel_together(pair: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One at a time, a phone's Wi-Fi stood idle almost half the time, waiting for answers."""
+    payload = secrets.token_bytes(20_000_000)
+    p = pair([("trip.mov", payload)])
+    receive, lock, now, most = p.b.mesh.receive_chunk, threading.Lock(), 0, 0
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        nonlocal now, most
+        with lock:
+            now += 1
+            most = max(most, now)
+        # Even pieces take longer, so they arrive out of order.
+        time.sleep(0.15 if args[2] // PIECE % 2 == 0 else 0.03)
+        try:
+            return receive(*args, **kwargs)
+        finally:
+            with lock:
+                now -= 1
+
+    reread: list[Any] = []
+    monkeypatch.setattr(p.b.mesh, "receive_chunk", slow)
+    monkeypatch.setattr(mesh_module, "_file_digest", lambda path: reread.append(path) or "")
+    send_in_chunks(p.page, p.job, payload, "together")
+    assert most == 3
+    assert p.received() == {"trip.mov": payload}
+    assert (p.target()["state"], p.target()["verified"]) == ("done", True)
+    assert not reread  # hashed as the pieces came, not by reading the whole file again
+
+
+def test_pieces_that_failed_are_tried_again_one_by_one(
+    pair: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three at once on a very slow link can each take too long where one would do."""
+    payload = secrets.token_bytes(8_000_000)  # three pieces together, then the last
+    p = pair([("trip.mov", payload)])
+    link = p.a.mesh._jobs[p.job].deliveries[p.b.mesh.id].link
+    request, lock, calls, now, most = link.request, threading.Lock(), 0, 0, 0
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls, now, most
+        with lock:
+            calls += 1
+            first = calls <= 3
+            now += not first
+            most = max(most, now)
+        time.sleep(0.1)
+        if first:
+            raise TimeoutError
+        try:
+            return request(*args, **kwargs)
+        finally:
+            with lock:
+                now -= 1
+
+    monkeypatch.setattr(link, "request", slow)
+    send_in_chunks(p.page, p.job, payload, "slow")
+    assert p.received() == {"trip.mov": payload}
+    assert most == 1
+
+
+def test_a_receiver_slow_to_finish_a_big_file_is_waited_for(
+    pair: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sending the last piece again meanwhile saved nothing, and called a saved file failed."""
+    monkeypatch.setattr(mesh_module, "STALL_TIMEOUT", 2.0)
+    monkeypatch.setattr(mesh_module, "FINISH_RATE", 1_000_000)  # 9 MB: nine seconds
+    payload = secrets.token_bytes(9_000_000)
+    p = pair([("trip.mov", payload)])
+    finish, finished = p.b.mesh.storage.finish_chunked, 0
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        nonlocal finished
+        finished += 1
+        time.sleep(3)
+        return finish(*args, **kwargs)
+
+    monkeypatch.setattr(p.b.mesh.storage, "finish_chunked", slow)
+    send_in_chunks(p.page, p.job, payload, "finish")
+    assert (p.target()["state"], finished) == ("done", 1)
+    assert p.received() == {"trip.mov": payload}
+
+
+def test_a_big_file_uses_few_connections_not_one_per_piece(pair: Any) -> None:
     payload = secrets.token_bytes(20_000_000)  # ten pieces
     p = pair([("trip.mov", payload)])
     before = p.link.connections
     send_in_chunks(p.page, p.job, payload, "one")
     assert p.received() == {"trip.mov": payload}
-    assert p.link.connections - before <= 3  # the pieces, the checksum, a status poll
+    assert p.link.connections - before <= 5  # three for the pieces, the checksum, a status poll
 
 
 def test_a_connection_the_receiver_closed_meanwhile_is_opened_again(

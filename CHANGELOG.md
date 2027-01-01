@@ -25,7 +25,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ### Fixed
 - **A big file that takes more than ten minutes to reach another device is no longer canceled on the way.** The app counted from the moment the page had handed the file over, not from the last piece it sent.
 - **A big send survives a link that drops.** It says “Reconnecting…”, keeps trying for a minute and goes on from where it was. Before, it gave up after about 3 seconds, and a drop in the middle of a piece could end it at once with “The receiver hasn’t accepted yet”. The receiving device needs this version too.
-- **Much faster on Wi‑Fi that answers slowly.** Pieces of a big file share one connection instead of opening a new one each, and small files go three at a time.
+- **Much faster on Wi‑Fi that answers slowly.** Pieces of a big file go three at a time over connections that stay open, instead of one by one over a new one each; small files go three at a time too.
+- **A big file no longer needs twice its size on the receiving device.** The finished file is moved into place, not copied. A copy that took over a minute could also make the sender report a saved file as failed.
 - **Nothing is sent twice by accident.** Each send has an id, so a double click, or pressing **Send** or **Retry** again when the answer got lost, is still one send: the other device is asked once. **Send** is off from the first press, and the page asks again by itself when no answer comes.
 - **A double click on Download saves one copy.** The same download can be pressed again after 5 seconds.
 - **In a browser, a received file is listed once**, under **Sent to you**; Activity shows it when it is no longer there. A received file also leaves Transfers at once instead of after 5 seconds.

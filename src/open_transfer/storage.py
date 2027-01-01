@@ -326,14 +326,8 @@ class Storage:
         src = self.chunks.path(upload_id)
         if src is None:
             raise NotFound("Unknown upload.")
-        # Copy out first (keeps the session intact if publish fails), then discard.
-        tmp = self._incoming / f"{secrets.token_hex(8)}.part"
-        shutil.copyfile(src, tmp)
-        try:
-            saved = self._publish(tmp, safe_filename(name or info["name"]))
-        finally:
-            with contextlib.suppress(OSError):
-                tmp.unlink(missing_ok=True)
+        # Moved, not copied (a move that fails leaves the session as it was).
+        saved = self._publish(src, safe_filename(name or info["name"]))
         self.chunks.discard(upload_id)
         return saved
 

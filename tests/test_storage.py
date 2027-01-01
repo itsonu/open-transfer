@@ -204,3 +204,16 @@ def test_fingerprint_changes_with_content(storage: Storage) -> None:
     before = storage.fingerprint()
     storage.save_stream("a.txt", io.BytesIO(b"abc"))
     assert storage.fingerprint() != before
+
+
+def test_a_finished_big_file_is_moved_not_copied(storage: Storage) -> None:
+    """A copy needed twice the room, and could outlast the sender's patience."""
+    storage.chunks.touch("big", "trip.mov", 6, 0)
+    storage.chunks.append("big", 0, b"abcdef")
+    part = storage.chunks.path("big")
+    assert part is not None
+    inode = part.stat().st_ino
+    saved = storage.finish_chunked("big", "trip.mov")
+    assert (storage.root / saved.name).stat().st_ino == inode
+    assert (storage.root / saved.name).read_bytes() == b"abcdef"
+    assert storage.chunks.status("big") is None
