@@ -90,18 +90,146 @@ class Share:
             self.fd = -1
 
 
-class Watch:
+class Refused(LookupError):
+    """A paired device answered, and said no."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(f"refused ({status})")
+        self.status = status
+
+
+class Theirs:
+    """Files that paired devices offer in place: their lists, and the sealed requests for them.
+
+    Each device says a number in its hello; a new number means a new list to fetch."""
+
+    path: str  # where another app answers
+    job: str  # part of the handshake: an answer for one purpose never passes for another
+
+    def __init__(self, mesh: Mesh) -> None:
+        self.mesh = mesh
+        self.moved = 0.0  # when a piece of a file last went to or came from a paired device
+        # device → (number, files, the pair key they were listed under: gone with the pairing)
+        self._theirs: dict[str, tuple[int, list[dict[str, Any]], str]] = {}
+        self._asking: set[str] = set()
+        self._lock = threading.Lock()
+
+    def _clean(self, files: Any, device_id: str) -> list[dict[str, Any]]:
+        """Another device's list, holding only what we expect of one."""
+        raise NotImplementedError
+
+    def _known(self, device_id: str) -> tuple[int, list[dict[str, Any]]]:
+        known, trusted = self._theirs.get(device_id), self.mesh.trust.get(device_id)
+        if known is None or trusted is None or known[2] != trusted.key:
+            return 0, []
+        return known[0], known[1]
+
+    def heard(self, peer: Peer, rev: Any) -> None:
+        """``peer`` says its list is at ``rev``: fetch the list if that's news."""
+        trusted = self.mesh.trust.get(peer.id)
+        if not isinstance(rev, int) or trusted is None:
+            return
+        with self._lock:
+            if rev == 0:
+                self._theirs.pop(peer.id, None)
+                return
+            if self._known(peer.id)[0] == rev or peer.id in self._asking:
+                return
+            self._asking.add(peer.id)
+        self.mesh._submit(lambda: self._fetch(peer, rev, trusted.key))
+
+    def _fetch(self, peer: Peer, rev: int, pair_key: str) -> None:
+        try:
+            conn, res, key, salt = self._ask(peer, {})
+            try:
+                sealed = res.read(MAX_LIST).decode("ascii", "replace")
+            finally:
+                conn.close()
+            meta = filecrypt.meta_key(key, salt, peer.id, self.mesh.id, self.job)
+            files = self._clean(filecrypt.open_meta(meta, sealed), peer.id)
+            with self._lock:
+                self._theirs[peer.id] = (rev, files, pair_key)
+        except (OSError, http.client.HTTPException, filecrypt.DecryptError, LookupError) as exc:
+            log.debug("Couldn't list what %s shares: %s", log_safe(peer.name), exc)  # next hello
+        finally:
+            with self._lock:
+                self._asking.discard(peer.id)
+
+    def nearby(self) -> list[dict[str, Any]]:
+        """Files on paired devices that are here now, openable from this device's page."""
+        found = []
+        for peer in self.mesh.paired_online():
+            source = {
+                "id": peer.id,
+                "name": peer.name,
+                "form": peer.form,
+                "platform": peer.platform,
+            }
+            found += [{**f, "from": source} for f in self._known(peer.id)[1]]
+        return found
+
+    def _ask(
+        self, peer: Peer, ask: dict[str, Any]
+    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse, bytes, bytes]:
+        """One signed, encrypted request to ``peer``: (connection, answer, session key, salt).
+
+        Raises ``LookupError`` (``Refused``) when it says no, ``OSError`` when it can't be reached."""
+        for attempt in range(2):
+            trusted = self.mesh.trust.get(peer.id)
+            if trusted is None or not peer.kx:
+                raise LookupError("not paired")
+            pair_key, salt = bytes.fromhex(trusted.key), bytes.fromhex(filecrypt.new_salt())
+            handshake = filecrypt.Handshake(
+                pair_key, salt, sender=self.mesh.id, receiver=peer.id, job=self.job, target=peer.id
+            )
+            eph = handshake.offer(bytes.fromhex(peer.kx))
+            enc = {
+                "v": filecrypt.VERSION, "salt": salt.hex(), "eph": eph.hex(), "kx": peer.kx,
+                "meta": filecrypt.seal_meta(handshake.meta_key, ask),
+            }  # fmt: skip
+            body = json.dumps({"enc": enc}).encode()
+            conn = http.client.HTTPConnection(peer.host, peer.port, timeout=CONNECT_TIMEOUT)
+            try:
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-OT-From": self.mesh.id,
+                    "X-OT-Auth": sign(pair_key, "POST", self.path, self.mesh.id, body),
+                }
+                conn.request("POST", self.path, body=body, headers=headers)
+                conn.sock.settimeout(READ_TIMEOUT)
+                res = conn.getresponse()
+                if res.status == 200:
+                    key = handshake.finish(
+                        bytes.fromhex(res.headers.get("X-OT-Eph", "")),
+                        bytes.fromhex(res.headers.get("X-OT-Confirm", "")),
+                    )
+                    return conn, res, key, salt
+            except ValueError as exc:  # not hex, or not proven to be that device
+                conn.close()
+                raise LookupError("unverified answer") from exc
+            except BaseException:
+                conn.close()
+                raise
+            conn.close()
+            if res.status != 400 or attempt:
+                raise Refused(res.status)
+            self.mesh._refresh_info(peer)  # it restarted: its key is a new one
+        raise LookupError("refused")
+
+
+class Watch(Theirs):
     """What this device shares to watch, and what its paired devices share."""
+
+    path, job = PATH, "watch"
 
     # ponytail: in memory, so sharing ends when the app quits; persist if people ask.
     def __init__(self, mesh: Mesh) -> None:
-        self.mesh = mesh
+        super().__init__(mesh)
         self.rev = 0  # told to other apps; 0: nothing shared. Names go only to paired ones.
-        self.moved = 0.0  # when a piece of a video last went to or came from a paired device
         self._shares: dict[str, Share] = {}
-        self._theirs: dict[str, tuple[int, list[dict[str, Any]]]] = {}  # device → (rev, videos)
-        self._asking: set[str] = set()
-        self._lock = threading.Lock()
+
+    def _clean(self, files: Any, device_id: str) -> list[dict[str, Any]]:
+        return _clean(files, device_id)
 
     # ------------------------------------------------------------ this device's
 
@@ -162,101 +290,10 @@ class Watch:
 
     # ------------------------------------------------------------ paired devices'
 
-    def heard(self, peer: Peer, rev: Any) -> None:
-        """``peer`` says its list is at ``rev``: fetch the list if that's news."""
-        if not isinstance(rev, int) or self.mesh.trust.get(peer.id) is None:
-            return
-        with self._lock:
-            if rev == 0:
-                self._theirs.pop(peer.id, None)
-                return
-            if self._theirs.get(peer.id, (0,))[0] == rev or peer.id in self._asking:
-                return
-            self._asking.add(peer.id)
-        self.mesh._submit(lambda: self._fetch(peer, rev))
-
-    def _fetch(self, peer: Peer, rev: int) -> None:
-        try:
-            conn, res, key, salt = self._ask(peer, {})
-            try:
-                sealed = res.read(MAX_LIST).decode("ascii", "replace")
-            finally:
-                conn.close()
-            meta = filecrypt.meta_key(key, salt, peer.id, self.mesh.id, "watch")
-            files = _clean(filecrypt.open_meta(meta, sealed), peer.id)
-            with self._lock:
-                self._theirs[peer.id] = (rev, files)
-        except (OSError, http.client.HTTPException, filecrypt.DecryptError, LookupError) as exc:
-            log.debug("Couldn't list what %s shares: %s", log_safe(peer.name), exc)  # next hello
-        finally:
-            with self._lock:
-                self._asking.discard(peer.id)
-
-    def nearby(self) -> list[dict[str, Any]]:
-        """Videos on paired devices that are here now, playable from this device's page."""
-        found = []
-        for peer in self.mesh.paired_online():
-            source = {
-                "id": peer.id,
-                "name": peer.name,
-                "form": peer.form,
-                "platform": peer.platform,
-            }
-            found += [{**f, "from": source} for f in self._theirs.get(peer.id, (0, []))[1]]
-        return found
-
-    def _ask(
-        self, peer: Peer, ask: dict[str, Any]
-    ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse, bytes, bytes]:
-        """One signed, encrypted request to ``peer``: (connection, answer, session key, salt).
-
-        Raises ``LookupError`` when it says no, ``OSError`` when it can't be reached."""
-        for attempt in range(2):
-            trusted = self.mesh.trust.get(peer.id)
-            if trusted is None or not peer.kx:
-                raise LookupError("not paired")
-            pair_key, salt = bytes.fromhex(trusted.key), bytes.fromhex(filecrypt.new_salt())
-            handshake = filecrypt.Handshake(
-                pair_key, salt, sender=self.mesh.id, receiver=peer.id, job="watch", target=peer.id
-            )
-            eph = handshake.offer(bytes.fromhex(peer.kx))
-            enc = {
-                "v": filecrypt.VERSION, "salt": salt.hex(), "eph": eph.hex(), "kx": peer.kx,
-                "meta": filecrypt.seal_meta(handshake.meta_key, ask),
-            }  # fmt: skip
-            body = json.dumps({"enc": enc}).encode()
-            conn = http.client.HTTPConnection(peer.host, peer.port, timeout=CONNECT_TIMEOUT)
-            try:
-                headers = {
-                    "Content-Type": "application/json",
-                    "X-OT-From": self.mesh.id,
-                    "X-OT-Auth": sign(pair_key, "POST", PATH, self.mesh.id, body),
-                }
-                conn.request("POST", PATH, body=body, headers=headers)
-                conn.sock.settimeout(READ_TIMEOUT)
-                res = conn.getresponse()
-                if res.status == 200:
-                    key = handshake.finish(
-                        bytes.fromhex(res.headers.get("X-OT-Eph", "")),
-                        bytes.fromhex(res.headers.get("X-OT-Confirm", "")),
-                    )
-                    return conn, res, key, salt
-            except ValueError as exc:  # not hex, or not proven to be that device
-                conn.close()
-                raise LookupError("unverified answer") from exc
-            except BaseException:
-                conn.close()
-                raise
-            conn.close()
-            if res.status != 400 or attempt:
-                raise LookupError(f"refused ({res.status})")
-            self.mesh._refresh_info(peer)  # it restarted: its key is a new one
-        raise LookupError("refused")
-
     def stream(self, device_id: str, token: str) -> Response:
         """A paired device's video for our own page: only the part it asks for is fetched."""
         peer = next((p for p in self.mesh.paired_online() if p.id == device_id), None)
-        videos = self._theirs.get(device_id, (0, []))[1]
+        videos = self._known(device_id)[1]
         video = next((f for f in videos if f["id"] == token), None)
         if peer is None or video is None:
             abort(404, "This video isn’t shared any more.")
@@ -303,29 +340,47 @@ class Watch:
         found = share.stat() if share and share.public else None
         if share is None or found is None or found[0] != ask.get("size"):
             abort(404, "This video isn’t shared any more.")
-        size, start, stop = found[0], ask.get("start"), ask.get("stop")
-        if not isinstance(start, int) or not isinstance(stop, int) or not 0 <= start < stop <= size:
-            abort(400, "Not a part of this video.")
-        first = start - start % filecrypt.RECORD  # whole records only
-        last = min(size, -(-stop // filecrypt.RECORD) * filecrypt.RECORD)
+        size = found[0]
+        start, stop = part_of(ask, size)
         cipher = filecrypt.Cipher(
             filecrypt.file_key(key, salt, self.mesh.id, sender, str(token), 0, size), size
         )
 
-        def sealed() -> Iterator[bytes]:
-            at = first
-            while at < last:
-                until = min(last, at + CHUNK)
-                data = b"".join(share.read(at, until))
-                if self.get(str(token)) is not share or self.mesh.trust.get(sender) is None:
-                    raise OSError("not shared any more")  # ends the stream there and then
-                self.moved = time.monotonic()
-                yield cipher.encrypt_range(at, data)
-                at = until
+        def read(at: int, until: int) -> bytes:
+            data = b"".join(share.read(at, until))
+            if self.get(str(token)) is not share or self.mesh.trust.get(sender) is None:
+                raise OSError("not shared any more")  # ends the stream there and then
+            self.moved = time.monotonic()
+            return data
 
-        records = -(-(last - first) // filecrypt.RECORD)
-        headers["Content-Length"] = str(last - first + records * filecrypt.TAG)
-        return Response(sealed(), mimetype="application/octet-stream", headers=headers)
+        length, body = sealed(cipher, start, stop, read)
+        headers["Content-Length"] = str(length)
+        return Response(body, mimetype="application/octet-stream", headers=headers)
+
+
+def part_of(ask: dict[str, Any], size: int) -> tuple[int, int]:
+    """The part of a file of ``size`` bytes that another app asks for."""
+    start, stop = ask.get("start"), ask.get("stop")
+    if type(start) is not int or type(stop) is not int or not 0 <= start < stop <= size:
+        abort(400, "Not a part of this file.")
+    return start, stop
+
+
+def sealed(
+    cipher: filecrypt.Cipher, start: int, stop: int, read: Callable[[int, int], bytes]
+) -> tuple[int, Iterator[bytes]]:
+    """The whole records that hold ``start`` to ``stop``: their sealed length, and themselves.
+
+    ``read`` is asked for ``CHUNK`` at a time and raises ``OSError`` to end it early."""
+    first = start - start % filecrypt.RECORD
+    last = min(cipher.size, -(-stop // filecrypt.RECORD) * filecrypt.RECORD)
+
+    def pieces() -> Iterator[bytes]:
+        for at in range(first, last, CHUNK):
+            yield cipher.encrypt_range(at, read(at, min(last, at + CHUNK)))
+
+    records = -(-(last - first) // filecrypt.RECORD)
+    return last - first + records * filecrypt.TAG, pieces()
 
 
 def _unseal(

@@ -76,6 +76,7 @@ from open_transfer.devices import (
 from open_transfer.discovery import Discovery
 from open_transfer.history import History
 from open_transfer.security import RateLimiter, log_safe
+from open_transfer.shelf import Shelf
 from open_transfer.storage import (
     FileInfo,
     IncompleteUpload,
@@ -481,6 +482,7 @@ class Mesh:
             clients=ClientStore(state),
         )
         self.watch = Watch(self)
+        self.shelf = Shelf(self, state)
 
     # ------------------------------------------------------------- lifecycle
 
@@ -604,6 +606,7 @@ class Mesh:
             "enc": filecrypt.VERSION,
             "kx": self.kx_public.hex(),
             "watch": self.watch.rev,
+            "shelf": self.shelf.rev,
             **({"pairing": True} if self.pairing_open else {}),
         }
         if include_visitors:
@@ -733,6 +736,8 @@ class Mesh:
         self.trust.rename(peer_id, peer.name, peer.form, peer.platform)
         if "watch" in info:  # not in a short multicast announcement
             self.watch.heard(peer, info["watch"])
+        if "shelf" in info:
+            self.shelf.heard(peer, info["shelf"])
         if is_new and self.trust.get(peer_id):
             self._submit(lambda: self.sync.peer_online(peer_id))
         return peer
@@ -843,7 +848,11 @@ class Mesh:
                     if not reaches_us:
                         log.warning("%s can't reach this device", log_safe(updated.name))
                     self._bump()
-                moved = [self.watch.moved, *(j.active for j in self._jobs.values())]
+                moved = [
+                    self.watch.moved,
+                    self.shelf.moved,
+                    *(j.active for j in self._jobs.values()),
+                ]
                 moved += [s.active for s in self._incoming.values()]
                 if started - max(moved) < HELLO_EVERY:
                     # Files on their way: a busy link answers late, however fast it is.

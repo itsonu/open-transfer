@@ -31,7 +31,7 @@ from flask import (
 from werkzeug.exceptions import ClientDisconnected, HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from open_transfer import __version__, keystore, network, opener, picker, watch
+from open_transfer import __version__, keystore, network, opener, picker, shelf, watch
 from open_transfer.archive import zip_stream
 from open_transfer.config import Config
 from open_transfer.mesh import Mesh, Viewer, visitor_identity
@@ -719,4 +719,5 @@ def create_app(config: Config | None = None) -> Flask:
         join_token=join_token,
     )
     watch.register(app, mesh, storage, is_owner=is_owner)
+    shelf.register(app, mesh, storage, is_owner=is_owner)
     return app

@@ -59,6 +59,7 @@ PUBLIC_P2P_ENDPOINTS = {
     "p2p_sync",
     "p2p_sync_forward",
     "p2p_watch",
+    "p2p_shelf",
     # iPhone/iPad Shortcuts: a per-device token instead of the PIN.
     "sync_client_push",
     "sync_client_latest",

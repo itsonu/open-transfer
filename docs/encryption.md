@@ -132,6 +132,7 @@ the transfer list and in history.
 | Unpaired app ↔ app | Plain HTTP | **AES-256-GCM STREAM, one-off key**, labelled “encrypted, not verified” | X25519 between the sender's one-off key and the receiver's per-run key (never stored: forward secrecy), then HKDF as for a pair key. Contents and names are hidden from a listener. Not authenticated: someone who can answer in the receiver's place gets the file. A stripped key is refused, never sent plain. |
 | Paired, but the other app is older | Plain HTTP | Plain HTTP, **labelled** | Until it updates. |
 | Watching a paired app's video | — | **AES-256-GCM STREAM**, a new key per request | `POST /watch` carries its own handshake, so asking for the same part twice, or after the file changed, never reuses a key. The list is sealed too. Unpaired apps are refused. |
+| Opening a file on a paired app's Shelf | — | **AES-256-GCM STREAM**, a new key per request | As for Watch, with `POST /shelf` and a handshake made for that purpose only. The app that holds the file also checks that the file is for that device, on every request and before every 256 KB. |
 | App's own window → its app | Loopback | Loopback | Never on the network. |
 | **Visitor browser → its app** (web page opened from a link or QR code) | Plain HTTP | Plain HTTP by default; **TLS with `--https`** | See [Browsers](#browsers). The visitor's page says “not encrypted” or “encrypted (HTTPS)”. |
 | **App → visitor browser** (download, or pushed to a visitor) | Plain HTTP | Same as above | Same hop, same answer. |
