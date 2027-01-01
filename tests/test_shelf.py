@@ -443,7 +443,10 @@ def test_a_damaged_list_starts_empty(make_node: NodeFactory) -> None:
     again = make_node("Mac")
     assert mine(again) == []
     again.stop()
-    for damaged in ("{not json", '{"files": null}', "[]"):
+    bad = (
+        '{"files": [{"id": "abcdefghijklmnop", "path": "x", "added": 1, "allowed": {}, "uri": 5}]}'
+    )
+    for damaged in ("{not json", '{"files": null}', "[]", bad):
         state.write_text(damaged)
         again = make_node("Mac")
         assert mine(again) == []
