@@ -105,6 +105,7 @@ function showPreview() {
   save.href = preview.urlFor(file, false);
   save.setAttribute("download", file.name);
   save.setAttribute("aria-label", `Save ${file.name}`);
+  save.removeAttribute("aria-disabled"); // that was the one before
   for (const id of ["#preview-prev", "#preview-next"]) $(id).hidden = preview.files.length < 2;
   const stage = $("#preview-stage");
   stage.dataset.kind = kind || "none";

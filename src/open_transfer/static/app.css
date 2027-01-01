@@ -335,7 +335,9 @@ main {
   transform: scale(0.97);
 }
 
-.btn:disabled {
+.btn:disabled,
+a[download][aria-disabled="true"],
+#download-all[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
   transform: none;

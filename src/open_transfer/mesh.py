@@ -382,6 +382,7 @@ class Job:
     active: float = 0.0  # when the last byte went out (its window may have closed since)
     recorded: bool = False  # written to history
     retry: bool = False  # a Retry: receivers skip the files they already have
+    send_id: str = ""  # made by the page: asked again with it, this is the send it gets
 
 
 # ====================================================================== mesh
@@ -1942,6 +1943,7 @@ class Mesh:
         files: list[dict[str, Any]],
         *,
         retry: bool = False,
+        send_id: str = "",
     ) -> Job:
         clean = _clean_files(files)
         targets = list(dict.fromkeys(t for t in targets if isinstance(t, str)))
@@ -1960,8 +1962,12 @@ class Mesh:
             files=[{"name": f.name, "size": f.size, "mime": f.mime} for f in clean],
             deliveries=deliveries,
             retry=retry,
+            send_id=send_id,
         )
         with self._lock:
+            for j in self._jobs.values():  # a double click, or our answer got lost
+                if send_id and j.send_id == send_id and j.owner == viewer.id:
+                    return j
             self._jobs[job.id] = job
         for target_id, delivery in deliveries.items():
             if delivery.state != "offering":
@@ -2940,7 +2946,9 @@ class Mesh:
 
             self._executor.submit(tell)
 
-    def retry_job(self, job_id: str, viewer: Viewer, targets: list[str] | None = None) -> Job:
+    def retry_job(
+        self, job_id: str, viewer: Viewer, targets: list[str] | None = None, send_id: str = ""
+    ) -> Job:
         """Re-offer a finished job's files to targets that didn't get them.
 
         Used for "Retry" after a decline / failure / expiry: creates a brand
@@ -2965,7 +2973,7 @@ class Mesh:
         files = [
             {"name": f["name"], "size": f["size"], "mime": f.get("mime", "")} for f in job.files
         ]
-        return self.create_job(viewer, ids, files, retry=True)
+        return self.create_job(viewer, ids, files, retry=True, send_id=send_id)
 
     # ------------------------------------------------- direct (browser↔browser)
     #

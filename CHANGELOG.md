@@ -26,6 +26,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **A big file that takes more than ten minutes to reach another device is no longer canceled on the way.** The app counted from the moment the page had handed the file over, not from the last piece it sent.
 - **A big send survives a link that drops.** It says “Reconnecting…”, keeps trying for a minute and goes on from where it was. Before, it gave up after about 3 seconds, and a drop in the middle of a piece could end it at once with “The receiver hasn’t accepted yet”. The receiving device needs this version too.
 - **Much faster on Wi‑Fi that answers slowly.** Pieces of a big file share one connection instead of opening a new one each, and small files go three at a time.
+- **Nothing is sent twice by accident.** Each send has an id, so a double click, or pressing **Send** or **Retry** again when the answer got lost, is still one send: the other device is asked once. **Send** is off from the first press, and the page asks again by itself when no answer comes.
+- **A double click on Download saves one copy.** The same download can be pressed again after 5 seconds.
+- **In a browser, a received file is listed once**, under **Sent to you**; Activity shows it when it is no longer there. A received file also leaves Transfers at once instead of after 5 seconds.
 
 ### Removed
 - **Fast mode** (sending once without encryption). Between a phone and a computer on Wi‑Fi it was 9% faster one way and 17% the other, too little to give up encryption for. Every send between two apps of this version is encrypted. A Fast send from 4.1.0–4.1.2 still asks first.

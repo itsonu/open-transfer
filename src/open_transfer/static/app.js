@@ -269,6 +269,7 @@ function showInbox() {
   const sig = JSON.stringify(files.map((f) => [f.name, f.size, f.modified, f.url]));
   if (sig === state.inboxSig) return;
   state.inboxSig = sig;
+  window.dispatchEvent(new CustomEvent("ot-history")); // Activity leaves out what's listed here
   state.files = files;
   renderFiles();
 }
@@ -1404,6 +1405,33 @@ function setupPinForm() {
   });
 }
 
+/** A second press on the same download is a double click, not a wish for another copy. */
+const DOWNLOAD_PAUSE = 5000;
+
+function setupDownloads() {
+  const pressed = new Map(); // address -> when
+  document.addEventListener(
+    "click",
+    (event) => {
+      const link = event.target.closest?.("a[download], #download-all");
+      if (!link) return;
+      const { href } = link;
+      if (event.timeStamp - (pressed.get(href) ?? -Infinity) < DOWNLOAD_PAUSE) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      pressed.set(href, event.timeStamp);
+      link.setAttribute("aria-disabled", "true");
+      setTimeout(() => {
+        pressed.delete(href);
+        link.removeAttribute("aria-disabled");
+      }, DOWNLOAD_PAUSE);
+    },
+    true,
+  );
+}
+
 // -------------------------------------------------------------------- boot
 
 function boot() {
@@ -1411,6 +1439,7 @@ function boot() {
   applyInfo(state.info);
   setupDropAndPaste();
   setupShortcuts();
+  setupDownloads();
   initNearby({
     requestPoll: () => poll(true),
     droppedFiles,

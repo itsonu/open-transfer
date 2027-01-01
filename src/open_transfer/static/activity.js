@@ -51,9 +51,10 @@ function filters() {
   };
 }
 
-/** A visitor's own list, in the same shape as the app's history. */
+/** A visitor's own list, in the same shape as the app's history. What's still under "Sent to you" is listed there. */
 function localEntries() {
-  return loadHistory().map((e, i) => ({
+  const here = new Set((state.inbox || []).map((f) => f.name));
+  return loadHistory().filter((e) => !e.files?.some((name) => here.has(name))).map((e, i) => ({
     id: `local-${i}`,
     at: (e.when || Date.now()) / 1000,
     kind: "transfer",

@@ -718,6 +718,7 @@ def register(
             current,
             targets,
             data.get("files"),  # type: ignore[arg-type]
+            send_id=_send_id(data),
         )
         return jsonify({"job": mesh._job_view(job)}), 201
 
@@ -819,7 +820,9 @@ def register(
         targets = data.get("to") if isinstance(data, dict) else None
         if targets is not None and not isinstance(targets, list):
             raise MeshError(400, "bad_request", "Invalid targets.")
-        job = mesh.retry_job(job_id, current, list(targets) if targets is not None else None)
+        job = mesh.retry_job(
+            job_id, current, list(targets) if targets is not None else None, _send_id(data)
+        )
         return jsonify({"job": mesh._job_view(job)}), 201
 
     @app.post("/api/incoming/<session_id>/direct")
@@ -999,6 +1002,12 @@ def register(
         if not mesh.remove_guest(visitor_id):
             raise MeshError(404, "not_found", "That guest isn’t here any more.")
         return jsonify({"ok": True})
+
+
+def _send_id(data: dict[str, Any]) -> str:
+    """The id a page gave its send ("" from older ones: every request is a new send)."""
+    value = data.get("id")
+    return value[:64] if isinstance(value, str) else ""
 
 
 def _clean_origin(origin: dict[str, Any], sender: dict[str, Any]) -> dict[str, Any]:

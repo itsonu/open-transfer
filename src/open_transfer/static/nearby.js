@@ -31,8 +31,9 @@ export const mesh = {
   favorites: loadFavorites(), // [{ id, name, form, platform, kind }], first = Alt+1
   quickTarget: null, // device id the quick-send file picker is for
   stagedUrls: new Map(), // staged File -> object URL (thumbnail, preview)
-  queue: [], // sends waiting their turn: { qid, ids, files }
+  queue: [], // sends waiting their turn: { qid, ids, files, id }
   starting: 0, // sends being created right now (they count against the limit)
+  sending: false, // Send was pressed and the app hasn't answered yet
 };
 
 // Two sends at a time; more wait in line (and can be reordered or removed).
@@ -787,7 +788,7 @@ function renderSendBar() {
     : "";
   $("#send-bar-to").textContent = names.length ? `To ${listed(names)}` : "Tap the devices to send to";
   const go = $("#send-go");
-  go.disabled = !files.length || !ids.length;
+  go.disabled = !files.length || !ids.length || mesh.sending;
   go.querySelector("span").textContent = ids.length > 1 ? `Send to ${ids.length}` : "Send";
 }
 
@@ -840,9 +841,29 @@ function renderStagedThumbs(files) {
 async function sendStaged() {
   const ids = [...mesh.selected];
   const files = [...mesh.staged];
-  if (!ids.length || !files.length) return;
+  if (!ids.length || !files.length || mesh.sending) return;
   if (!(await confirmRecipients(ids, files))) return;
-  await startSend(ids, files);
+  const go = $("#send-go");
+  const focused = document.activeElement === go;
+  mesh.sending = true; // off from the first press until the app answers
+  renderSendBar();
+  try {
+    await startSend(ids, files);
+  } finally {
+    mesh.sending = false;
+    renderSendBar();
+    if (focused && !go.disabled) go.focus();
+  }
+}
+
+let lastSend = null;
+
+/** The id of a send. Pressed again because no answer came: the same id, so the app knows it has it. */
+function sendId(ids, files) {
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const to = [...ids].sort();
+  if (!lastSend || !same(lastSend.to, to) || !same(lastSend.files, files)) lastSend = { to, files, id: newUploadId() };
+  return lastSend.id;
 }
 
 function activeSends() {
@@ -853,7 +874,7 @@ function activeSends() {
 function pumpQueue() {
   while (mesh.queue.length && activeSends() < MAX_ACTIVE_SENDS) {
     const next = mesh.queue.shift();
-    startSend(next.ids, next.files, { queued: true });
+    startSend(next.ids, next.files, { queued: true, id: next.id });
   }
   renderJobs();
 }
@@ -873,31 +894,39 @@ function removeQueued(qid) {
   renderJobs();
 }
 
-async function startSend(ids, files, { queued = false } = {}) {
+/** Offer ``files`` to ``ids``. True once the app has the send (or it waits its turn). */
+async function startSend(ids, files, { queued = false, id = sendId(ids, files) } = {}) {
   if (!queued && (mesh.queue.length || activeSends() >= MAX_ACTIVE_SENDS)) {
-    mesh.queue.push({ qid: ++queueSeq, ids, files });
+    mesh.queue.push({ qid: ++queueSeq, ids, files, id });
     mesh.staged = [];
     mesh.selected.clear();
     renderDevices();
     renderSendBar();
     renderJobs();
     toast(`Queued — it starts when one of the ${MAX_ACTIVE_SENDS} sends in progress is done`, { icon: "clock" });
-    return;
+    return true;
   }
   mesh.starting += 1;
   let data;
-  try {
-    ({ data } = await api("/api/send", {
+  const ask = () =>
+    api("/api/send", {
       method: "POST",
-      json: { to: ids, files: files.map((f) => ({ name: f.name || "Untitled", size: f.size, mime: f.type || "application/octet-stream" })) },
+      json: { id, to: ids, files: files.map((f) => ({ name: f.name || "Untitled", size: f.size, mime: f.type || "application/octet-stream" })) },
+    });
+  try {
+    ({ data } = await ask().catch((err) => {
+      if (err.status) throw err;
+      return ask(); // no answer, but it may have arrived: with the same id it's still one send
     }));
   } catch (err) {
     toast(err.message, { tone: "error", icon: "alert" });
     pumpQueue();
-    return;
+    return false;
   } finally {
     mesh.starting -= 1;
   }
+  if (lastSend?.id === id) lastSend = null;
+  if (mesh.jobs.has(data.job.id)) return true;
   const job = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhrs: new Map(), finishedAt: 0 };
   mesh.jobs.set(job.id, job);
   const picture = files.find((f) => isImage(f) && f.size <= 25_000_000);
@@ -914,6 +943,7 @@ async function startSend(ids, files, { queued = false } = {}) {
   renderSendBar();
   renderJobs();
   ctx.requestPoll();
+  return true;
 }
 
 // ---------------------------------------------------------- outgoing jobs
@@ -1307,20 +1337,25 @@ async function retryJob(job, onlyTarget = null) {
   // Prefer the server-side retry (fresh offers, same file list) so a decline
   // becomes a new "Accept?" prompt on the other side. Fall back to a brand
   // new send when the job already expired server-side (e.g. after reload).
+  // One id for both, and for pressing Retry again: whatever gets lost, they're asked once.
+  const to = ids.join();
+  if (job.retryTo !== to) Object.assign(job, { retryTo: to, retryId: newUploadId() });
+  const id = job.retryId;
   try {
     const { data } = await api(`/api/send/${encodeURIComponent(job.id)}/retry`, {
       method: "POST",
-      json: { to: ids },
+      json: { id, to: ids },
     });
     const files = job.files;
     mesh.jobs.delete(job.id);
+    if (mesh.jobs.has(data.job.id)) return;
     const fresh = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhrs: new Map(), finishedAt: 0, retried: true, thumb: job.thumb };
     mesh.jobs.set(fresh.id, fresh);
     mesh.data.outgoing.push(data.job);
     toast(ids.length === 1 ? `Asking ${deviceName(ids[0])} again…` : `Asking ${ids.length} devices again…`, { icon: "retry" });
   } catch {
-    mesh.jobs.delete(job.id);
-    await startSend(ids, job.files);
+    if (await startSend(ids, job.files, { id })) mesh.jobs.delete(job.id);
+    renderJobs();
     return;
   }
   renderDevices();
@@ -1581,7 +1616,7 @@ function handleIncoming() {
           action: s.files.length !== 1 ? undefined : isVideo(s.files[0]) ? { label: "Play", run: () => playReceived(s.files[0]) } : owner ? undefined : { label: "Save", run: () => saveInboxFile(s.files[0].saved_name || s.files[0].name) },
         });
         const title = s.files.length === 1 ? s.files[0].saved_name || s.files[0].name : plural(s.files.length, "file");
-        const entry = { name: `${title} — from ${from}`, size: s.total, direction: "receive", status: "done", speed: 0 };
+        const entry = { name: `${title} — from ${from}`, size: s.total, direction: "receive", status: "done", speed: 0, files: s.files.map((f) => f.saved_name || f.name) };
         const picture = s.files.find((f) => isImage(f) && f.size <= 25_000_000);
         const name = picture && (picture.saved_name || picture.name);
         const url = name && (owner ? `/files/${encodeURIComponent(name)}?inline=1` : `/api/inbox/files/${encodeURIComponent(name)}?inline=1`);
@@ -1716,20 +1751,19 @@ async function decide(accept) {
 
 function renderIncomingRows() {
   const list = $("#incoming-list");
-  const rows = (mesh.data?.incoming || []).filter((s) => ["accepted", "receiving"].includes(s.state) || (s.state === "done" && Date.now() - (mesh.incomingRows.get(s.id)?.doneAt || Date.now()) < 5000));
+  const rows = (mesh.data?.incoming || []).filter((s) => ["accepted", "receiving"].includes(s.state)); // done: it's among the files now
   const keep = new Set();
   for (const s of rows) {
     keep.add(s.id);
     let info = mesh.incomingRows.get(s.id);
     if (!info) {
-      info = { el: h("li", { class: "job is-entering" }), doneAt: 0 };
+      info = { el: h("li", { class: "job is-entering" }) };
       mesh.incomingRows.set(s.id, info);
       list.append(info.el);
     }
-    if (s.state === "done" && !info.doneAt) info.doneAt = Date.now();
-    const pct = s.total ? Math.min(100, (s.received / s.total) * 100) : s.state === "done" ? 100 : 0;
+    const pct = s.total ? Math.min(100, (s.received / s.total) * 100) : 0;
     const title = s.files.length === 1 ? s.files[0].name : plural(s.files.length, "file");
-    const text = s.state === "done" ? `Received from ${s.from.name}` : s.state === "accepted" && !s.received ? `Waiting for ${s.from.name}…` : `${formatBytes(s.received)} of ${formatBytes(s.total)} from ${s.from.name}`;
+    const text = s.state === "accepted" && !s.received ? `Waiting for ${s.from.name}…` : `${formatBytes(s.received)} of ${formatBytes(s.total)} from ${s.from.name}`;
     info.el.dataset.state = s.state;
     info.el.replaceChildren(
       h(
@@ -1746,9 +1780,7 @@ function renderIncomingRows() {
         h(
           "div",
           { class: "row-actions is-visible" },
-          s.state === "done"
-            ? h("span", { class: "status-badge", "aria-label": "Received" }, icon("check"))
-            : h("button", { class: "icon-btn", type: "button", title: "Stop", "aria-label": `Stop receiving ${title}`, onclick: () => stopIncoming(s.id) }, icon("x")),
+          h("button", { class: "icon-btn", type: "button", title: "Stop", "aria-label": `Stop receiving ${title}`, onclick: () => stopIncoming(s.id) }, icon("x")),
         ),
       ),
     );
