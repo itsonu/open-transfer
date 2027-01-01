@@ -47,7 +47,7 @@ def test_five_transfers_show_one_pill(devices: list[Server], page, tmp_path: Pat
 def test_the_pill_says_how_far_and_goes_when_done(
     devices: list[Server], page, second_page, tmp_path: Path
 ) -> None:  # type: ignore[no-untyped-def]
-    far = {"now": True}
+    far = {"state": "accepted", "tenths": 4}  # the app says "sending" once data is on its way
 
     def app(route) -> None:  # type: ignore[no-untyped-def]
         headers = {k: v for k, v in route.request.headers.items() if k != "if-none-match"}
@@ -55,8 +55,8 @@ def test_the_pill_says_how_far_and_goes_when_done(
         data = response.json()
         for job in data.get("outgoing", []):
             for target in job["targets"]:
-                if far["now"] and target["state"] in ("accepted", "sending", "done"):
-                    target.update(state="accepted", sent=job["total"] * 4 // 10)
+                if far["state"] and target["state"] in ("accepted", "sending", "done"):
+                    target.update(state=far["state"], sent=job["total"] * far["tenths"] // 10)
         route.fulfill(response=response, json=data)
 
     page.route("**/api/state*", app)
@@ -69,7 +69,10 @@ def test_the_pill_says_how_far_and_goes_when_done(
     pill = page.locator("#live-pill")
     expect(pill).to_contain_text("Sending to Bravo", timeout=10_000)
     expect(page.locator("#live-pill-percent")).to_have_text("40%")
-    far["now"] = False
+    far.update(state="sending", tenths=7)
+    expect(page.locator("#live-pill-percent")).to_have_text("70%", timeout=10_000)
+    expect(pill).to_contain_text("Sending to Bravo")
+    far["state"] = ""
     expect(pill).to_be_hidden(timeout=10_000)
 
 
