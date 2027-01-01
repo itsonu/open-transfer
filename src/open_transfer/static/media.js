@@ -188,6 +188,7 @@ export function openSheet(dialog) {
   if (dialog.open) return;
   if (leaving) return void leaving.then(() => openSheet(dialog)); // or that late step back would close this one
   dialog.showModal();
+  if (dialog.id === "preview-dialog") window.OpenTransferAndroid?.darkBars?.(true); // not two light strips around it
   if (sheets.includes(dialog)) return; // reopened before its "close" arrived: it still has its step
   sheets.push(dialog);
   history.pushState({ sheet: dialog.id }, "");
@@ -223,6 +224,7 @@ function setupPreview() {
     if (event.target === dialog || event.target.id === "preview-stage") closePreview();
   });
   dialog.addEventListener("close", () => {
+    window.OpenTransferAndroid?.darkBars?.(false);
     preview.controller?.abort();
     $("#preview-stage").replaceChildren(); // stop any video or audio
     if (preview.trigger?.isConnected) preview.trigger.focus();

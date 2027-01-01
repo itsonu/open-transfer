@@ -104,8 +104,8 @@ body[data-place="clipboard"] #main-view > [data-in]:not([data-in~="clipboard"]) 
 
 .dock-action {
   flex: none;
-  width: 78px;
-  padding: 0;
+  min-width: 78px; /* wider with large text */
+  padding: 0 10px;
   border: 0;
   background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--dock-glass);
   color: var(--accent-text);
@@ -168,11 +168,11 @@ body.has-send-bar .dock-wrap {
   display: none;
 }
 
-/* The bottom belongs to the dock, so notes come from the top. */
-body.has-dock .toasts {
-  top: calc(64px + env(safe-area-inset-top));
-  bottom: auto;
-  flex-direction: column;
+/* Typing with the keyboard up: what was found needs the room. */
+@media (hover: none) and (pointer: coarse) and (max-height: 620px) {
+  body:has(main input:focus) .dock-wrap {
+    display: none;
+  }
 }
 
 /* ---------------------------------------------------------------- top bar */
@@ -542,6 +542,7 @@ body.is-first-run #send-section {
 /* A note shown over an open sheet. */
 .toasts[popover] {
   right: auto;
+  bottom: auto;
   margin: 0;
   padding: 0;
   overflow: visible;

@@ -268,6 +268,11 @@ def wait_until_quit(url: str, folder: Path, open_url: Callable[[str], object]) -
 
 
 def _mac_running_dialog(message: str, url: str, open_url: Callable[[str], object]) -> bool:
+    import signal
+
+    with contextlib.suppress(ValueError, OSError):  # not on the main thread
+        # Killed while it waits: subprocess.run then takes the dialog down too.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     failures = 0
     while failures < 3:
         started = time.monotonic()

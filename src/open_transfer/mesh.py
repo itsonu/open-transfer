@@ -99,6 +99,8 @@ VISITOR_STALE = 25.0  # browsers poll every 1.5 s, hidden tabs every 10 s
 VISITOR_FORGET = 24 * 3600.0
 GUEST_TTL = 24 * 3600.0  # a guest is signed out this long after using their link
 HELLO_EVERY = 6.0
+SLOW_ANSWER = 150.0  # ms. "Fair" is normal for a phone on Wi-Fi, and a single late answer too:
+SLOW_AFTER = 10.0  # the page says "Slow connection" when every answer is late for this long
 NETWORK_CHECK_EVERY = 60.0  # how often Windows is asked whether the Wi-Fi is "Public"
 HELLO_TIMEOUT = 3.0  # seconds a hello may take before we give up on it
 MOVE_CHECK_EVERY = 30.0  # seconds between challenges to one claimed new address
@@ -179,6 +181,7 @@ class Peer:
     accepts: str = "everyone"
     kx: str = ""  # its per-run X25519 key (hex): unpaired transfers to it are encrypted to it
     rtt: float = -1.0  # round trip of the last hellos, in ms (smoothed); -1 = unknown
+    slow_since: float = 0.0  # every hello since then was answered late; 0 = the last one wasn't
     # Our last hello got no answer although we hear it on the network: usually its
     # firewall (Windows on a "Public" network). None until we've tried.
     reachable: bool | None = None
@@ -774,6 +777,7 @@ class Mesh:
             peer.last_seen = 0.0
             peer.left_at = time.monotonic()
             peer.visitors = []
+            peer.slow_since = 0.0
 
     def _check_gone(self, peer: Peer) -> None:
         if not self._hello(peer):
@@ -830,13 +834,22 @@ class Mesh:
             with self._lock:
                 if updated.reachable is not True:
                     updated.reachable = True
+                    updated.slow_since = 0.0
                     self._bump()
                 if isinstance(reaches_us, bool) and updated.reaches_us is not reaches_us:
                     updated.reaches_us = reaches_us
                     if not reaches_us:
                         log.warning("%s can't reach this device", log_safe(updated.name))
                     self._bump()
-                updated.rtt = took if updated.rtt < 0 else updated.rtt * 0.7 + took * 0.3
+                moved = [self.watch.moved, *(j.active for j in self._jobs.values())]
+                moved += [s.active for s in self._incoming.values()]
+                if started - max(moved) < HELLO_EVERY:
+                    # Files on their way: a busy link answers late, however fast it is.
+                    updated.slow_since = 0.0
+                else:
+                    updated.rtt = took if updated.rtt < 0 else updated.rtt * 0.7 + took * 0.3
+                    late = took >= SLOW_ANSWER
+                    updated.slow_since = (updated.slow_since or started) if late else 0.0
         return True
 
     def handle_hello(
@@ -3610,6 +3623,8 @@ class Mesh:
                 entry["paired"] = p.id in paired
                 if p.online and p.rtt >= 0:
                     entry["rtt"] = round(p.rtt)
+                if p.slow_since and time.monotonic() - p.slow_since >= SLOW_AFTER:
+                    entry["slow"] = True
                 entry["reachable"] = p.reachable is not False
                 if p.accepts == "paired":
                     entry["accepts"] = "paired"

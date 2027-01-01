@@ -355,7 +355,7 @@ function activityFor(deviceId) {
   return null;
 }
 
-const isSlow = (d) => d.kind === "app" && d.online && d.rtt >= 150; // "fair" is normal for a phone on Wi-Fi
+const isSlow = (d) => d.kind === "app" && d.online && Boolean(d.slow); // for 10 s (mesh.SLOW_AFTER)
 
 function tileStatus(d) {
   if (!d.online) return { text: "Asleep", tone: "muted" };
@@ -546,7 +546,7 @@ function updateTile(el, d) {
   button.setAttribute("aria-label", `${d.name}, ${status.text}${selected ? ", selected" : ""}`);
   const signal = el.querySelector(".device-signal");
   const rtt = d.kind === "app" && d.online && Number.isFinite(d.rtt) ? d.rtt : null;
-  const level = rtt === null ? null : rtt < 40 ? "good" : isSlow(d) ? "slow" : "fair";
+  const level = rtt === null ? null : isSlow(d) ? "slow" : rtt < 40 ? "good" : "fair";
   signal.hidden = level !== "slow"; // a normal connection (a phone on Wi-Fi is often "fair") needs no warning
   if (rtt !== null) {
     signal.dataset.level = level;
@@ -742,8 +742,7 @@ function setupTextDialog() {
   $("#text-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     try {
-      const file = stageText(input.value, nameInput.value);
-      if (!file) {
+      if (!stageText(input.value, nameInput.value)) {
         $("#text-error").textContent = "Type something first.";
         return;
       }
@@ -752,7 +751,6 @@ function setupTextDialog() {
       input.style.height = "";
       update();
       dialog.close();
-      toast(`Text staged as “${file.name}” — choose who to send to`, { icon: "send" });
     } catch (err) {
       $("#text-error").textContent = err.message;
     }
@@ -1407,6 +1405,7 @@ const SECURITY_HINT = {
 
 function pathLabel(path, target) {
   if (path === "via") return `Via ${target.via_name || "its app"}`;
+  if (path !== "direct" && !state.info.owner) return `Via ${mesh.data.host.name}`; // this page's files go through its app
   if (path === "local") return "Via this device";
   return "Direct";
 }
@@ -1527,7 +1526,7 @@ function renderJobs() {
             h("span", { class: "job-target-name" }, t.name),
             h(
               "span",
-              { class: "job-target-path", title: [PATH_HINT[path], SECURITY_HINT[original.security]].filter(Boolean).join(". ") },
+              { class: "job-target-path", title: [(path === "direct" || state.info.owner) && PATH_HINT[path], SECURITY_HINT[original.security]].filter(Boolean).join(". ") },
               // Declined, or failed before a byte went out: nothing crossed the network to label.
               FINAL.has(original.state) && original.state !== "done" && !original.sent ? "" : pathLabel(path, original) + (SECURITY_LABEL[original.security] || ""),
             ),
@@ -2283,8 +2282,6 @@ function setupInvites() {
 
 export function initNearby(context) {
   ctx = { ...ctx, ...context };
-  // Toasts sit just above the send bar, which grows when its buttons wrap.
-  new ResizeObserver(([bar]) => document.body.style.setProperty("--send-bar-h", `${bar.target.offsetHeight}px`)).observe($("#send-bar"));
   setupConnectSheet();
   setupRename();
   setupTextDialog();

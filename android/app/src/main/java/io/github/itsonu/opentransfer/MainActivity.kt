@@ -9,6 +9,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -763,6 +764,19 @@ class MainActivity : ComponentActivity() {
 
     /** `window.OpenTransferAndroid` — called by the web UI on a WebView binder thread. */
     inner class Bridge {
+        /** Dark behind Android's bars while the page shows a photo or video on its dark screen. */
+        @JavascriptInterface
+        fun darkBars(on: Boolean) {
+            main.post {
+                root.setBackgroundColor(if (on) VIEWER_BACKGROUND else getColor(R.color.background))
+                val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                with(WindowCompat.getInsetsController(window, webView)) {
+                    isAppearanceLightStatusBars = !on && night != Configuration.UI_MODE_NIGHT_YES
+                    isAppearanceLightNavigationBars = isAppearanceLightStatusBars
+                }
+            }
+        }
+
         @JavascriptInterface
         fun scanQr() {
             main.post { startQrScan() }
@@ -869,6 +883,7 @@ class MainActivity : ComponentActivity() {
         /** From [ClipboardSendActivity]: files shared as text are waiting in [SharedFiles]. */
         const val ACTION_SHOW_SHARED = "io.github.itsonu.opentransfer.SHOW_SHARED"
         private const val LOG_TAG = "OpenTransfer"
+        private const val VIEWER_BACKGROUND = 0xFF0B0B0D.toInt() // .preview in app.css
         private const val KEY_ASKED_PERMISSIONS = "asked_permissions"
         private const val KEY_ASKED_MEDIA_LOCATION = "asked_media_location"
     }

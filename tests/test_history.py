@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from open_transfer.history import History
+from open_transfer.mesh import Viewer
 from tests.conftest import NodeFactory
 from tests.test_clipboard import allow, pair, push_text
 from tests.test_mesh import (
@@ -189,6 +190,50 @@ def test_round_trip_time_of_nearby_apps(make_node: NodeFactory) -> None:
     value = wait_for(lambda: rtt() is not None and rtt(), timeout=20) or rtt()
     assert isinstance(value, int)
     assert 0 <= value < 5000
+
+
+def test_a_connection_is_slow_only_when_it_stays_slow(
+    make_node: NodeFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every answer for 10 seconds, and only while no file is on its way."""
+    a, b = make_node("Alpha"), make_node("Bravo")
+    connect(a, b)
+    mesh, ident = a.mesh, a.mesh.identity
+    me = Viewer("owner", ident.id, ident.name, ident.form, ident.platform, True)
+    peer = mesh._peers[b.mesh.id]
+    monkeypatch.setattr(mesh, "_say_hello", lambda _peer: None)  # only the hellos below
+    time.sleep(0.3)  # one that was on its way
+    now, late = [time.monotonic()], [0.0]
+
+    def answer(*_args: object, **_kw: object) -> tuple[int, dict[str, object]]:
+        now[0] += late[0]
+        return 200, b.mesh.self_info()
+
+    monkeypatch.setattr(mesh, "_http", answer)
+    monkeypatch.setattr("open_transfer.mesh.time.monotonic", lambda: now[0])
+
+    def after(*seconds: float) -> list[bool]:
+        """One hello every 6 s that took this long: does the page hear "slow" then?"""
+        said = []
+        for took in seconds:
+            now[0] += 6
+            late[0] = took
+            assert mesh._hello(peer)
+            bravo = next(d for d in mesh.devices_for(me) if d["id"] == b.mesh.id)
+            said.append(bool(bravo.get("slow")))
+        return said
+
+    assert after(0.02, 1.4, 0.02, 0.02) == [False] * 4  # one late answer
+    assert after(0.4, 0.4, 0.4) == [False, False, True]
+    assert after(0.02) == [False]  # over at once
+    after(0.4, 0.4, 0.4)
+    peer.reachable = False  # asleep for a while: the first late answer after it is one late answer
+    now[0] += 600
+    assert after(0.4) == [False]
+    mesh.create_job(me, [b.mesh.id], [{"name": "a.bin", "size": 9}])
+    for _ in range(4):  # a busy link answers late, however fast it is
+        next(iter(mesh._jobs.values())).active = now[0] + 6
+        assert after(0.9) == [False]
 
 
 @pytest.mark.parametrize("to_browser", [False, True])

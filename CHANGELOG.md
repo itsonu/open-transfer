@@ -34,6 +34,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **Nothing is sent twice by accident.** Each send has an id, so a double click, or pressing **Send** or **Retry** again when the answer got lost, is still one send: the other device is asked once. **Send** is off from the first press, and the page asks again by itself when no answer comes.
 - **A double click on Download saves one copy.** The same download can be pressed again after 5 seconds.
 - **In a browser, a received file is listed once**, under **Sent to you**; Activity shows it when it is no longer there. A received file also leaves Transfers at once instead of after 5 seconds.
+- **One notice at a time**, below the top bar. A new one takes the old one's place, but waits while the old one offers **Undo**.
+- **“Slow connection” only when it is slow:** every answer late for 10 seconds, and no file or video on its way. One late answer, or a busy link, no longer shows it.
+- **In Activity the file's name always shows.** A long device name took its place, and made the page wider than a small screen.
+- **Two quick taps on a button no longer zoom the page** on an iPhone. Pinching still zooms.
+- **Small screens, large text and the keyboard:** row buttons stay on the screen, a tile says which device a browser is connected through, a failed send shows who it was for, “Clipboard” fits its button with large text, Cancel and Add text stay above the keyboard, and the dock leaves while you search.
+- Android: the bars above and below an open photo or video are dark too.
+- A browser's own sends say “Via” the app they go through, not “Direct”.
+- macOS: with `--no-window`, the sharing dialog closes when the app is ended.
 
 ### Removed
 - **Fast mode** (sending once without encryption). Between a phone and a computer on Wi‑Fi it was 9% faster one way and 17% the other, too little to give up encryption for. Every send between two apps of this version is encrypted. A Fast send from 4.1.0–4.1.2 still asks first.

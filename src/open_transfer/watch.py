@@ -97,6 +97,7 @@ class Watch:
     def __init__(self, mesh: Mesh) -> None:
         self.mesh = mesh
         self.rev = 0  # told to other apps; 0: nothing shared. Names go only to paired ones.
+        self.moved = 0.0  # when a piece of a video last went to or came from a paired device
         self._shares: dict[str, Share] = {}
         self._theirs: dict[str, tuple[int, list[dict[str, Any]]]] = {}  # device → (rev, videos)
         self._asking: set[str] = set()
@@ -275,7 +276,13 @@ class Watch:
             cipher = filecrypt.Cipher(
                 filecrypt.file_key(key, salt, peer.id, self.mesh.id, token, 0, size), size
             )
-            return _unseal(res, cipher, start, stop), conn.close
+
+            def pieces() -> Iterator[bytes]:
+                for data in _unseal(res, cipher, start, stop):
+                    self.moved = time.monotonic()
+                    yield data
+
+            return pieces(), conn.close
 
         return ranged(video["name"], size, fetch)
 
@@ -312,6 +319,7 @@ class Watch:
                 data = b"".join(share.read(at, until))
                 if self.get(str(token)) is not share or self.mesh.trust.get(sender) is None:
                     raise OSError("not shared any more")  # ends the stream there and then
+                self.moved = time.monotonic()
                 yield cipher.encrypt_range(at, data)
                 at = until
 

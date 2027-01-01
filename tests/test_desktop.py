@@ -6,6 +6,7 @@ that behaves like its event-driven API, so no display or web view is needed.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import logging
@@ -637,3 +638,29 @@ def test_a_window_in_the_background_is_not_reloaded() -> None:
         time.sleep(0.05)
     assert [c for c in fake.window.calls if c.startswith("load_url")]
     fake.user_closes_window()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS sharing dialog")
+def test_killing_the_app_takes_its_dialog_with_it(tmp_path: Path) -> None:
+    fake = tmp_path / "osascript"
+    fake.write_text(f"#!/bin/sh\necho $$ > {tmp_path}/pid\nexec sleep 30\n")
+    fake.chmod(0o755)
+    app = subprocess.Popen(
+        [sys.executable, "-c", "from open_transfer import desktop; "
+         "desktop._mac_running_dialog('m', 'u', print)"],
+        env={**os.environ, "PYTHONPATH": str(SRC), "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )  # fmt: skip
+    try:
+        deadline = time.monotonic() + 10
+        while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text().strip():
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        dialog = int((tmp_path / "pid").read_text())
+        app.terminate()
+        app.wait(10)
+        with pytest.raises(ProcessLookupError):
+            os.kill(dialog, 0)
+    finally:
+        app.kill()
+        with contextlib.suppress(OSError):
+            os.kill(int((tmp_path / "pid").read_text()), 9)

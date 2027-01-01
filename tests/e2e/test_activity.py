@@ -122,6 +122,7 @@ def test_the_connection_dot_shows_only_when_slow(devices: list[Server], page) ->
             for d in data.get("devices", []):
                 if d.get("name") == "Bravo":
                     d["rtt"] = rtt
+                    d["slow"] = rtt >= 150  # what the app says after 10 seconds of it
             route.fulfill(response=res, json=data, headers={**res.headers, "etag": f"rtt-{rtt}"})
 
         return handle

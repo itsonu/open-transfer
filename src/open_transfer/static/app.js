@@ -1195,8 +1195,8 @@ async function takeShared() {
     }
   }
   if (text && (await confirmSensitive(text))) files.push(textFile(text, /https?:\/\/\S/.test(text) ? "Link" : "Shared text"));
-  if (failed) toast(`Couldn’t read ${plural(failed, "shared file")}`, { tone: "error", icon: "alert" });
   if (files.length) enqueueFiles(files, { source: "share" });
+  if (failed) toast(`Couldn’t read ${plural(failed, "shared file")}`, { tone: "error", icon: "alert" }); // last: it replaces "ready"
 }
 
 /**
@@ -1239,9 +1239,9 @@ async function takeFolder({ files = [], missed = 0, error }) {
     problem("Couldn’t read that folder.");
     return;
   }
-  if (unread + missed) problem(`Couldn’t read ${plural(unread + missed, "item")} in that folder. The rest is ready to send.`);
   // Sent in one request, it has to be a real file.
   enqueueFiles([shouldChunk(zip.size) ? zip : new File([await zip.slice(0, zip.size)], zip.name, { type: zip.type })]);
+  if (unread + missed) problem(`Couldn’t read ${plural(unread + missed, "item")} in that folder. The rest is ready to send.`);
 }
 
 /** Blobs and shared files, one after the other, as one ZIP that is read like a shared file. */

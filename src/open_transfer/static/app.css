@@ -160,6 +160,15 @@ button {
   cursor: pointer;
 }
 
+/* Two quick taps press twice, they don't zoom. Pinching still does. */
+a,
+button,
+label,
+select,
+summary {
+  touch-action: manipulation;
+}
+
 :focus-visible {
   outline: 3px solid var(--accent-text);
   outline-offset: 2px;
@@ -679,6 +688,14 @@ a.row-title:hover {
   }
 }
 
+@media (max-width: 399px) {
+  /* Four leave little room for the name, five none. All of them are in the "…" menu too. */
+  .file-row .row-actions:has(> :nth-child(4)) > .is-danger,
+  .file-row .row-actions:has(> :nth-child(5)) > :not(:first-child, .row-more) {
+    display: none;
+  }
+}
+
 /* transfer rows */
 
 .progress {
@@ -1079,12 +1096,10 @@ a.row-title:hover {
 .toasts {
   position: fixed;
   left: 50%;
-  bottom: max(20px, env(safe-area-inset-bottom));
+  top: calc(64px + env(safe-area-inset-top)); /* below the top bar: the dock and the send bar have the bottom */
   z-index: 60;
   display: flex;
-  flex-direction: column-reverse;
-  align-items: center;
-  gap: 8px;
+  justify-content: center;
   width: min(460px, calc(100vw - 24px));
   transform: translateX(-50%);
   pointer-events: none;
@@ -1421,12 +1436,14 @@ body.is-dragging .device[data-online="1"] .device-button {
 }
 
 .device-sub {
+  display: -webkit-box;
   max-width: 100%;
   overflow: hidden;
   color: var(--text-2);
   font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: center;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .device-sub[data-tone="accent"] {
@@ -1441,7 +1458,6 @@ body.is-dragging .device[data-online="1"] .device-button {
 
 .device-sub[data-tone="warning"] {
   color: var(--warning);
-  white-space: normal; /* never cut off, even three to a row on a small phone */
 }
 
 .device-sub[data-tone="danger"] {
@@ -1647,10 +1663,6 @@ body.has-send-bar main {
   padding-bottom: 140px;
 }
 
-body.has-send-bar .toasts {
-  bottom: calc(var(--send-bar-h, 76px) + 8px); /* just above the bar, however tall it grows */
-}
-
 /* ------------------------------------------------------------- transfers */
 
 .jobs:empty {
@@ -1703,7 +1715,7 @@ body.has-send-bar .toasts {
 .job-target {
   display: grid;
   /* avatar · name · path · state · retry (when there is one) */
-  grid-template-columns: 24px minmax(0, 1fr) auto auto auto;
+  grid-template-columns: 24px minmax(6em, max-content) minmax(5em, 1fr) auto auto;
   align-items: center;
   gap: 4px 10px;
 }
@@ -1754,7 +1766,10 @@ body.has-send-bar .toasts {
 .job-target[data-state="failed"] .job-target-state,
 .job-target[data-state="expired"] .job-target-state,
 .job-target[data-state="canceled"] .job-target-state {
+  grid-row: 2; /* why it failed can be long: under the name, not in its place */
+  grid-column: 2 / -1;
   color: var(--danger);
+  text-align: left;
 }
 
 .job-target[data-state="declined"] .progress,
@@ -2042,8 +2057,12 @@ body.has-send-bar .toasts {
 }
 
 .text-actions {
+  position: sticky;
+  bottom: 0; /* in reach above the keyboard: the text scrolls behind */
   grid-template-columns: 1fr 2fr;
-  margin-top: 6px;
+  margin-top: 0;
+  padding: 6px 0;
+  background: var(--surface);
 }
 
 .text-actions .btn .icon {
@@ -2351,12 +2370,14 @@ body.has-send-bar .toasts {
   }
 
   .section-tools {
+    flex-wrap: wrap;
     width: 100%;
     margin-left: 0;
   }
 
   .section-tools .search {
     flex: 1;
+    min-width: 7em; /* with large text it gets a line of its own */
   }
 
   .search input {
@@ -2532,7 +2553,12 @@ body.has-send-bar .toasts {
   color: var(--text);
 }
 
+.select-wrap {
+  max-width: 100%; /* a long device name in the list mustn't widen the page */
+}
+
 .select-wrap select {
+  max-width: 100%;
   min-height: 34px;
   padding: 0 28px 0 12px;
   border: 0;
@@ -2543,6 +2569,7 @@ body.has-send-bar .toasts {
   color: var(--text);
   font: inherit;
   font-size: 14px;
+  text-overflow: ellipsis;
   appearance: none;
   cursor: pointer;
 }
@@ -3242,14 +3269,23 @@ body.has-send-bar .toasts {
   min-width: 0;
 }
 
+/* The file name keeps its room; the device's name gets what is left, at least a few letters. */
 .history-head .row-title {
-  flex: 0 1 auto;
+  flex: none;
+  max-width: 100%;
+}
+
+.history-head .row-title:not(:last-child) {
+  max-width: calc(100% - 5em);
 }
 
 .history-who {
-  flex: none;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-2);
   font-size: 13px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -3269,7 +3305,21 @@ body.has-send-bar .toasts {
 .job-target-path {
   color: var(--text-2);
   font-size: 12px;
-  white-space: nowrap;
+  text-align: right;
+}
+
+@media (max-width: 599px) {
+  /* Its path goes below why it failed: the name has the first line, with Retry. */
+  .job-target:is([data-state="declined"], [data-state="failed"], [data-state="expired"], [data-state="canceled"]) {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+  }
+
+  .job-target:is([data-state="declined"], [data-state="failed"], [data-state="expired"], [data-state="canceled"])
+    .job-target-path {
+    grid-row: 3;
+    grid-column: 2 / -1;
+    text-align: left;
+  }
 }
 
 /* Connection quality: a dot on the device's avatar. */

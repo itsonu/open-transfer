@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -231,6 +232,27 @@ def test_a_paired_app_lists_and_plays_without_keeping_a_copy(
     assert b"film.mp4" not in tap.to(a)
     kept = [f for f in Path(b.config.storage_dir).rglob("*") if f.is_file()]
     assert sum(f.stat().st_size for f in kept) < 100_000  # its own settings and keys
+
+
+def test_watching_a_video_counts_as_a_busy_link(make_node: NodeFactory) -> None:
+    """A busy link answers late, however fast it is: neither side calls it slow."""
+    a, b, _, phone = two_apps(make_node)
+    share_film(a, os.urandom(100_000))
+    (video,) = wait_for(lambda: nearby(phone), timeout=3)
+    for mesh, other in [(a.mesh, b.mesh), (b.mesh, a.mesh)]:
+        peer, ask = mesh._peers[other.id], mesh._http
+
+        def late(*args: Any, ask: Any = ask, **kw: Any) -> Any:
+            time.sleep(0.2)
+            return ask(*args, **kw)
+
+        mesh._http = late  # type: ignore[method-assign]
+        assert play(phone, video["url"])[0] == 200
+        assert mesh._hello(peer)
+        assert peer.slow_since == 0.0
+        mesh.watch.moved = 0.0  # the same late answer with nothing playing
+        assert mesh._hello(peer)
+        assert peer.slow_since > 0.0
 
 
 def test_what_crosses_the_network_is_sealed(make_node: NodeFactory) -> None:

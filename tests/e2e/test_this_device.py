@@ -185,8 +185,8 @@ def test_the_tile_says_what_is_unusual(devices: list[Server], page) -> None:  # 
     for state, text in (
         ({}, "Windows"),
         ({"paired": False}, "Not paired"),
-        ({"paired": False, "rtt": 400}, "Slow connection"),
-        ({"paired": False, "rtt": 400, "online": False}, "Asleep"),
+        ({"paired": False, "rtt": 400, "slow": True}, "Slow connection"),
+        ({"paired": False, "rtt": 400, "slow": True, "online": False}, "Asleep"),
     ):
         now.clear()
         now.update(state)

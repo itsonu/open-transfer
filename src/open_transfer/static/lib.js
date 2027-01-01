@@ -453,21 +453,33 @@ window.addEventListener(
   true,
 );
 
-export function toast(message, { tone = "info", icon: iconName, action, duration = 3200 } = {}) {
+let waiting = []; // notices that came while one with Undo was up
+
+/** One notice at a time: a new one takes the old one's place, but waits for one with Undo. */
+export function toast(message, options = {}) {
+  const { tone = "info", icon: iconName, action, duration = 3200 } = options;
   const host = $("#toasts");
-  while (host.children.length >= 3) host.firstElementChild.remove();
+  const undo = (a) => a?.label === "Undo";
+  if (host.querySelector(".toast.has-undo:not(.is-leaving)")) {
+    // At most two more with Undo: after 30 seconds a file can't come back.
+    const undos = [...waiting, [message, options]].filter(([, o]) => undo(o.action)).slice(-2);
+    waiting = undo(action) ? undos : [...undos, [message, options]];
+    return;
+  }
   let timer = 0;
   let gone = false;
   const close = () => {
-    if (gone) return;
+    if (gone || !el.isConnected) return; // or another took its place
     gone = true;
     clearTimeout(timer);
     el.classList.add("is-leaving");
     setTimeout(() => el.remove(), 260);
+    const next = waiting.shift();
+    if (next) toast(...next);
   };
   const el = h(
     "div",
-    { class: "toast", role: tone === "error" ? "alert" : "status", dataset: { tone } },
+    { class: `toast${undo(action) ? " has-undo" : ""}`, role: tone === "error" ? "alert" : "status", dataset: { tone } },
     iconName && icon(iconName),
     h("span", { class: "toast-text" }, message),
     action &&
@@ -484,7 +496,7 @@ export function toast(message, { tone = "info", icon: iconName, action, duration
         action.label,
       ),
   );
-  host.append(el);
+  host.replaceChildren(el);
   if (host.showPopover && document.querySelector("dialog[open]")) {
     // Over the sheet, not behind it. (Older browsers: behind it, as before.)
     if (host.popover) host.hidePopover();
@@ -498,7 +510,6 @@ export function toast(message, { tone = "info", icon: iconName, action, duration
   el.addEventListener("mouseleave", arm);
   el.addEventListener("focusin", () => clearTimeout(timer));
   arm();
-  return close;
 }
 
 // --------------------------------------------------------------- clipboard
