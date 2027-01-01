@@ -103,6 +103,10 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    constraints {
+        // The scanner asks for 1.0.0, which Google Play reports as outdated.
+        implementation("androidx.fragment:fragment:1.8.9")
+    }
 
     testImplementation("junit:junit:4.13.2")
 }
