@@ -22,6 +22,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - When this device can't play a video (often `.mkv` in Safari and the Mac app), the message offers another way: open it in another app, or copy a link for a player such as VLC.
 - Back closes a preview instead of leaving the page.
 
+### Fixed
+- **A big file that takes more than ten minutes to reach another device is no longer canceled on the way.** The app counted from the moment the page had handed the file over, not from the last piece it sent.
+- **A big send survives a link that drops.** It says “Reconnecting…”, keeps trying for a minute and goes on from where it was. Before, it gave up after about 3 seconds, and a drop in the middle of a piece could end it at once with “The receiver hasn’t accepted yet”. The receiving device needs this version too.
+- **Much faster on Wi‑Fi that answers slowly.** Pieces of a big file share one connection instead of opening a new one each, and small files go three at a time.
+
 ### Security
 - **A guest is now only a guest.** Someone let in by a guest link used to count as one of your paired devices, for 30 days or more. Now their files ask first, and they're signed out one day after using the link, however often they visit. Each link also keeps its own time limit: a new link could get an older one's.
 - **Guests can be removed** in **This device**. Unused guest links can be canceled through the API for now (`DELETE /api/invites/<token>`).

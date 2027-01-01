@@ -368,8 +368,10 @@ function tileStatus(d) {
       case "waiting":
         return { text: "Waiting…", tone: "accent", ring: "spin" };
       case "accepted":
+        if (target.reconnecting) return { text: "Reconnecting…", tone: "warning", ring: "spin" };
         return job.state === "running" ? { text: "Sending…", tone: "accent", ring: 0 } : { text: "Accepted", tone: "accent", ring: 0 };
       case "sending":
+        if (target.reconnecting) return { text: "Reconnecting…", tone: "warning", ring: "spin" };
         return { text: `Sending ${pct}%`, tone: "accent", ring: pct };
       case "done":
         if (Date.now() - (job.finishedAt || Date.now()) < 8000) return { text: "Sent", tone: "success", ring: 100 };
@@ -901,7 +903,7 @@ async function startSend(ids, files, { queued = false, fast = $("#send-fast").ch
   } finally {
     mesh.starting -= 1;
   }
-  const job = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhr: null, finishedAt: 0 };
+  const job = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhrs: new Map(), finishedAt: 0 };
   mesh.jobs.set(job.id, job);
   const picture = files.find((f) => isImage(f) && f.size <= 25_000_000);
   if (picture) {
@@ -1029,13 +1031,13 @@ function queueRelay(job) {
     job.relayQueued = true;
     return;
   }
-  Object.assign(job, { relayRunning: true, index: 0, uploaded: 0, fileLoaded: 0 });
+  Object.assign(job, { relayRunning: true, sent: new Set(), index: 0, uploaded: 0, fileLoaded: 0 });
   uploadNext(job);
 }
 
 function relayDone(job) {
   job.relayRunning = false;
-  job.xhr = null;
+  stopUploads(job);
   if (job.relayQueued) {
     job.relayQueued = false;
     queueRelay(job);
@@ -1122,40 +1124,59 @@ function finishJob(job, outcome) {
   }, 6000);
 }
 
+/** Small files on their way at the same time: on Wi-Fi that answers late, one by one is mostly waiting. */
+const SMALL_AT_ONCE = 3;
+
+function stopUploads(job) {
+  const going = [...job.xhrs.values()];
+  job.xhrs.clear(); // first: what's left here counts as on its way
+  for (const { xhr } of going) xhr.abort();
+  job.fileLoaded = 0;
+}
+
 function uploadNext(job) {
-  if (job.state === "finished" || job.paused) return;
-  if (job.index >= job.files.length) {
+  if (job.state === "finished" || job.paused || !job.relayRunning) return;
+  while (job.sent.has(job.index)) job.index += 1; // all before this one are there
+  let index = job.index;
+  while (job.sent.has(index) || job.xhrs.has(index)) index += 1;
+  if (index >= job.files.length) {
+    if (job.xhrs.size) return;
     relayDone(job);
     ctx.requestPoll();
     return;
   }
-  const file = job.files[job.index];
+  const file = job.files[index];
   // Big files go chunk-by-chunk so a Wi-Fi drop loses one 2 MiB piece,
   // not the whole file. Resume continues from the server's byte count.
   if (shouldChunk(file.size)) {
-    uploadNextChunked(job);
+    if (!job.xhrs.size) uploadNextChunked(job); // on its own, when the small ones are there
     return;
   }
   const xhr = new XMLHttpRequest();
-  job.xhr = xhr;
+  const going = { xhr, loaded: 0 };
+  const loaded = (bytes) => {
+    going.loaded = bytes;
+    job.fileLoaded = [...job.xhrs.values()].reduce((n, u) => n + u.loaded, 0);
+  };
+  job.xhrs.set(index, going);
   job.startedAt = job.startedAt || performance.now();
-  job.fileLoaded = 0;
-  xhr.open("PUT", `/api/send/${encodeURIComponent(job.id)}/files/${job.index}`);
+  xhr.open("PUT", `/api/send/${encodeURIComponent(job.id)}/files/${index}`);
   xhr.responseType = "json";
   xhr.timeout = 120000;
   xhr.setRequestHeader("Accept", "application/json");
   xhr.setRequestHeader("Content-Type", "application/octet-stream");
   xhr.upload.addEventListener("progress", (event) => {
     if (!event.lengthComputable) return;
-    job.fileLoaded = event.loaded;
+    if (job.xhrs.get(index) === going) loaded(event.loaded);
     scheduleJobRender();
   });
   xhr.addEventListener("load", () => {
-    job.xhr = null;
+    if (job.xhrs.get(index) !== going) return; // stopped meanwhile
+    job.xhrs.delete(index);
+    loaded(0);
     if (xhr.status === 200) {
+      job.sent.add(index);
       job.uploaded += file.size;
-      job.fileLoaded = 0;
-      job.index += 1;
       uploadNext(job);
     } else if (xhr.response?.error?.code === "no_receivers") {
       relayDone(job); // everyone left is being sent to directly
@@ -1168,19 +1189,19 @@ function uploadNext(job) {
     ctx.requestPoll();
   });
   xhr.addEventListener("error", () => {
+    if (job.xhrs.get(index) !== going) return;
     job.error = "Connection lost. Check your Wi-Fi and try again.";
     relayDone(job);
     toast(job.error, { tone: "error", icon: "alert" });
   });
   xhr.addEventListener("timeout", () => {
+    if (job.xhrs.get(index) !== going) return;
     job.error = "Sending timed out. Check your Wi-Fi and retry.";
     relayDone(job);
     toast(job.error, { tone: "error", icon: "alert" });
   });
-  xhr.addEventListener("abort", () => {
-    job.xhr = null;
-  });
   xhr.send(file);
+  if (job.xhrs.size < SMALL_AT_ONCE) uploadNext(job);
 }
 
 async function uploadNextChunked(job) {
@@ -1209,7 +1230,7 @@ async function uploadNextChunked(job) {
     job.uploaded += total;
     job.fileLoaded = 0;
     job.chunkNote = "";
-    job.index += 1;
+    job.sent.add(job.index);
     uploadNext(job);
   } catch (err) {
     if (err.paused || job.abortChunk.signal.aborted) {
@@ -1232,7 +1253,7 @@ async function uploadNextChunked(job) {
 function pauseJob(job) {
   if (!jobActive(job) || job.paused) return;
   job.paused = true;
-  job.xhr?.abort();
+  stopUploads(job);
   job.abortChunk?.abort();
   scheduleJobRender();
 }
@@ -1242,13 +1263,8 @@ function resumeJob(job) {
   job.paused = false;
   job.chunkNote = "";
   scheduleJobRender();
-  if (job.relayRunning) {
-    const file = job.files[job.index];
-    if (file && shouldChunk(file.size)) uploadNextChunked(job);
-    else uploadNext(job);
-  } else {
-    queueRelay(job);
-  }
+  if (job.relayRunning) uploadNext(job);
+  else queueRelay(job);
 }
 
 async function cancelJob(job) {
@@ -1256,7 +1272,7 @@ async function cancelJob(job) {
   job.state = "finished";
   job.finishedAt = Date.now();
   job.paused = false;
-  job.xhr?.abort();
+  stopUploads(job);
   job.abort?.abort();
   job.abortChunk?.abort();
   try {
@@ -1304,7 +1320,7 @@ async function retryJob(job, onlyTarget = null) {
     });
     const files = job.files;
     mesh.jobs.delete(job.id);
-    const fresh = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhr: null, finishedAt: 0, retried: true, thumb: job.thumb };
+    const fresh = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhrs: new Map(), finishedAt: 0, retried: true, thumb: job.thumb };
     mesh.jobs.set(fresh.id, fresh);
     mesh.data.outgoing.push(data.job);
     toast(ids.length === 1 ? `Asking ${deviceName(ids[0])} again…` : `Asking ${ids.length} devices again…`, { icon: "retry" });
@@ -1403,9 +1419,11 @@ function renderJobs() {
     const own = Math.min(total, job.uploaded + (job.fileLoaded || 0));
     const done = deliveredBytes(own, view.targets.map((t) => effectiveTarget(job, t)));
     measureSpeed(job, done);
+    const reconnecting = view.targets.some((t) => t.reconnecting);
     let headline;
     if (job.paused) headline = job.chunkNote || `Paused · ${formatBytes(done)} of ${formatBytes(view.total)}`;
     else if (job.state === "waiting") headline = `${formatBytes(view.total)} · waiting for ${plural(view.targets.filter((t) => t.state === "waiting" || t.state === "offering").length, "answer")}`;
+    else if (reconnecting) headline = `${formatBytes(done)} of ${formatBytes(view.total)} · Reconnecting…`;
     else if (job.state === "running" && (job.relayRunning || done < own)) {
       const eta = job.speed > 0 ? formatDuration((total - done) / job.speed) : "";
       headline = [`${formatBytes(done)} of ${formatBytes(view.total)}`, job.speed > 0 && `${formatBytes(job.speed)}/s`, eta].filter(Boolean).join(" · ");
@@ -1458,7 +1476,8 @@ function renderJobs() {
           const t = effectiveTarget(job, original);
           const pct = t.state === "done" ? 100 : Math.min(100, (t.sent / total) * 100);
           let text = t.state === "sending" ? `${Math.floor(pct)}%` : t.reason && FINAL.has(t.state) && t.state !== "done" ? t.reason : TARGET_TEXT[t.state] || t.state;
-          if (t.direct === "trying") text = "Connecting directly…";
+          if (t.reconnecting) text = "Reconnecting…";
+          else if (t.direct === "trying") text = "Connecting directly…";
           else if (t.direct === "sending") text = `Directly · ${Math.floor(pct)}%`;
           else if (t.direct === "done") text = "Delivered directly";
           const canRetryTarget = RETRYABLE.has(original.state) && onlineDevices().some((d) => d.id === original.id);

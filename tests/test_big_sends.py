@@ -1,0 +1,235 @@
+"""Big files and many files between two apps: a dropped link, a slow one, and a dead one."""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import http.client
+import secrets
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from open_transfer import mesh as mesh_module
+from open_transfer.mesh import ACCEPTED, MeshError
+from tests.conftest import NodeFactory
+from tests.test_mesh import (
+    Client,
+    connect,
+    incoming,
+    owner,
+    send,
+    send_in_chunks,
+    target_states,
+    wait_for,
+)
+
+PIECE = 2 * 1024 * 1024
+
+
+class Link:
+    """A TCP relay in front of a node: the Wi-Fi between two devices, which can go away."""
+
+    def __init__(self, port: int) -> None:
+        self.target, self.up, self.connections = port, True, 0
+        self.cut_after = 0  # bytes towards the node until the link drops by itself
+        self._open: set[socket.socket] = set()
+        self._server = socket.create_server(("127.0.0.1", 0), backlog=64)
+        self.port = int(self._server.getsockname()[1])
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def drop(self) -> None:
+        self.up = False
+        for sock in list(self._open):
+            hang_up(sock)
+
+    def close(self) -> None:
+        self.drop()
+        self._server.close()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                near = self._server.accept()[0]
+            except OSError:
+                return
+            if not self.up:
+                near.close()
+                continue
+            self.connections += 1
+            far = socket.create_connection(("127.0.0.1", self.target), 5)
+            far.settimeout(None)
+            self._open |= {near, far}
+            for a, b, out in ((near, far, True), (far, near, False)):
+                threading.Thread(target=self._pump, args=(a, b, out), daemon=True).start()
+
+    def _pump(self, a: socket.socket, b: socket.socket, out: bool) -> None:
+        try:
+            while data := a.recv(65536):
+                if out and self.cut_after:
+                    self.cut_after -= min(self.cut_after, len(data))
+                    if not self.cut_after:
+                        b.sendall(data[: len(data) // 2])
+                        self.drop()
+                        return
+                b.sendall(data)
+        except OSError:
+            pass
+        hang_up(a)
+        hang_up(b)
+
+
+def hang_up(sock: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+class Pair:
+    """Alpha has offered ``files`` to Bravo over a ``Link``, and Bravo said yes."""
+
+    def __init__(self, make_node: NodeFactory, files: list[tuple[str, bytes]]) -> None:
+        self.a, self.b = make_node("Alpha"), make_node("Bravo")
+        self.link = Link(self.b.port)
+        connect(self.a, self.b)
+        self.page: Client = owner(self.a)
+        self.job = send(self.page, [self.b.mesh.id], files)
+        offer = incoming(owner(self.b))
+        owner(self.b)("POST", f"/api/incoming/{offer['id']}/accept")
+        wait_for(lambda: target_states(self.page, self.job) == {"Bravo": "accepted"})
+        # Apps learn each other's real port, so put the link in the way from here on.
+        delivery = self.a.mesh._jobs[self.job].deliveries[self.b.mesh.id]
+        assert delivery.peer is not None
+        delivery.peer = dataclasses.replace(delivery.peer, port=self.link.port)
+        self.session = next(iter(self.b.mesh._incoming.values()))
+
+    def target(self) -> dict[str, Any]:
+        job = next(j for j in self.page.state()["outgoing"] if j["id"] == self.job)
+        return dict(job["targets"][0])
+
+    def received(self) -> dict[str, bytes]:
+        root = Path(self.b.config.storage_dir)
+        return {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()}
+
+
+@pytest.fixture
+def pair(make_node: NodeFactory) -> Iterator[Any]:
+    made: list[Pair] = []
+
+    def factory(files: list[tuple[str, bytes]]) -> Pair:
+        made.append(Pair(make_node, files))
+        return made[-1]
+
+    yield factory
+    for p in made:
+        p.link.close()
+
+
+# ------------------------------------------------------------ the link drops
+
+
+def test_a_piece_cut_short_by_a_dropped_link_can_be_sent_again(pair: Any) -> None:
+    """Half an encrypted piece isn't a damaged file: the receiver waits for it again."""
+    payload = secrets.token_bytes(5_000_000)
+    p = pair([("trip.mov", payload)])
+    delivery = p.a.mesh._jobs[p.job].deliveries[p.b.mesh.id]
+    body = p.a.mesh._send_cipher(delivery, 0, len(payload)).encrypt_range(0, payload[:PIECE])
+
+    def receive(data: bytes) -> Any:
+        return p.b.mesh.receive_chunk(
+            p.session.id, 0, 0, data, len(payload), secret=p.session.secret, length=PIECE
+        )
+
+    with pytest.raises(MeshError) as cut:
+        receive(body[:700_000])
+    assert cut.value.code == "incomplete_upload"
+    assert p.session.state == ACCEPTED  # not failed
+    assert receive(body)["received"] == PIECE
+    with pytest.raises(MeshError) as damaged:  # a whole piece that doesn't fit still is
+        receive(bytes([body[0] ^ 1]) + body[1:])
+    assert damaged.value.code == "bad_seal"
+
+
+def test_a_big_send_carries_on_after_the_link_was_gone_for_a_while(pair: Any) -> None:
+    payload = secrets.token_bytes(9_000_000)
+    p = pair([("trip.mov", payload)])
+    p.link.cut_after = 3_000_000  # in the middle of the second piece
+    sending = threading.Thread(target=send_in_chunks, args=(p.page, p.job, payload, "drop"))
+    sending.start()
+    wait_for(lambda: not p.link.up)
+    wait_for(lambda: p.target()["reconnecting"], timeout=5)  # the page can say so
+    time.sleep(5)  # longer than the four quick tries it used to make
+    assert p.target()["state"] in {"accepted", "sending"}
+    p.link.up = True
+    sending.join(30)
+    target = p.target()
+    assert (target["state"], target["reason"], target["reconnecting"]) == ("done", "", False)
+    assert p.received() == {"trip.mov": payload}
+
+
+def test_a_big_send_to_a_receiver_that_never_returns_ends_and_says_so(
+    pair: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mesh_module, "RECONNECT_FOR", 2.0)
+    payload = secrets.token_bytes(9_000_000)
+    p = pair([("trip.mov", payload)])
+    p.link.cut_after = 3_000_000
+    started = time.monotonic()
+    send_in_chunks(p.page, p.job, payload, "gone")
+    assert time.monotonic() - started < 15
+    target = p.target()
+    assert (target["state"], target["reconnecting"]) == ("failed", False)
+    assert target["reason"] == "Lost connection to Bravo."
+
+
+def test_canceling_while_reconnecting_ends_the_send_at_once(pair: Any) -> None:
+    payload = secrets.token_bytes(9_000_000)
+    p = pair([("trip.mov", payload)])
+    p.link.cut_after = 3_000_000
+    done = threading.Event()
+
+    def page() -> None:
+        with contextlib.suppress(AssertionError):  # 410: it was canceled
+            send_in_chunks(p.page, p.job, payload, "cancel")
+        done.set()
+
+    threading.Thread(target=page, daemon=True).start()
+    wait_for(lambda: p.target()["reconnecting"], timeout=5)
+    p.page("DELETE", f"/api/send/{p.job}")
+    assert done.wait(15)
+
+
+# ------------------------------------------------------------ a slow link
+
+
+def test_a_big_file_uses_one_connection_not_one_per_piece(pair: Any) -> None:
+    payload = secrets.token_bytes(20_000_000)  # ten pieces
+    p = pair([("trip.mov", payload)])
+    before = p.link.connections
+    send_in_chunks(p.page, p.job, payload, "one")
+    assert p.received() == {"trip.mov": payload}
+    assert p.link.connections - before <= 3  # the pieces, the checksum, a status poll
+
+
+def test_a_connection_the_receiver_closed_meanwhile_is_opened_again(
+    pair: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Older apps and busy ones close after an answer; that's not a lost link."""
+    real = http.client.HTTPResponse.read
+
+    def read(res: http.client.HTTPResponse, *args: Any) -> bytes:
+        data = real(res, *args)
+        if res.status == 308:
+            for sock in list(p.link._open):
+                hang_up(sock)
+        return data
+
+    payload = secrets.token_bytes(9_000_000)
+    p = pair([("trip.mov", payload)])
+    monkeypatch.setattr(http.client.HTTPResponse, "read", read)
+    send_in_chunks(p.page, p.job, payload, "closed")
+    assert p.received() == {"trip.mov": payload}

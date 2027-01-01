@@ -288,6 +288,7 @@ Unpaired devices only, one at a time. Decline and Accept. "Accept all 2" when mo
 | `.footer` | Bottom of This device |
 | Star, quick send, "…" on a tile | One "…" on the tile, 44px, and it doesn't select the tile. Screen readers: "More for Pixel 8". Long-press and right-click open it too. In this order: Send files, Favourite, then Pair or Remove pairing. Favourites still come first in the grid, and Alt+1 to 9 still sends |
 | Paired badge | Gone. An unpaired device says "Not paired" in its detail line, in place of "Android" or "Windows". A paired one shows nothing extra, nor do browsers (they can't be paired); a visitor, who can't pair, doesn't see it. Sending, Waiting, Asleep and slow connection come before it in that line |
+| “Reconnecting…” | Send: the device's detail line and the transfer's row, while a big send waits for a lost link (up to a minute) |
 | Slow connection warning, Everyone nearby | Send, only when they matter |
 | `#send-text`, `#send-folder` | A small round "…" beside Choose files: Text, then Folder. Screen readers: "More ways to send". The send bar's "…" has the same two first, then its own options. In the Android app, Folder opens Android's own folder picker; an app too old to have one hides it |
 | Tapping a device | Only selects it. The send bar opens when files, a folder or text are waiting. Selected devices stay selected when Text or Folder is chosen |

@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import secrets
 import time
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from open_transfer.mesh import (
     ACCEPTED,
@@ -59,8 +62,6 @@ def test_a_transfer_that_stops_moving_fails_and_says_who(make_node: NodeFactory)
 def test_a_transfer_cut_off_midway_says_who_went_away(make_node: NodeFactory) -> None:
     import io
 
-    import pytest
-
     from open_transfer.mesh import IncomingFile
 
     node = make_node("Tab")
@@ -92,13 +93,15 @@ def test_an_unanswered_offer_still_says_no_answer(make_node: NodeFactory) -> Non
 # ------------------------------------------------- the sender's window closed
 
 
-def accepted_but_never_sent(make_node: NodeFactory) -> tuple[Any, Any, str]:
+def accepted_but_never_sent(
+    make_node: NodeFactory, payload: bytes = b"x" * 1000
+) -> tuple[Any, Any, str]:
     """Alpha's page offers a file and Bravo accepts; then the page is gone (nothing uploads)."""
     from tests.test_mesh import connect, incoming, owner, send, target_states, wait_for
 
     a, b = make_node("Alpha"), make_node("Bravo")
     connect(a, b)
-    job = send(owner(a), [b.mesh.id], [("trip.mov", b"x" * 1000)])
+    job = send(owner(a), [b.mesh.id], [("trip.mov", payload)])
     offer = incoming(owner(b))
     owner(b)("POST", f"/api/incoming/{offer['id']}/accept")
     wait_for(lambda: target_states(owner(a), job) == {"Bravo": "accepted"})
@@ -149,6 +152,31 @@ def test_a_send_that_keeps_moving_is_left_alone(make_node: NodeFactory) -> None:
     sent.deliveries[b.mesh.id].state = "sending"
     a.mesh._expire_sessions(now=time.monotonic() + 10)
     assert sent.deliveries[b.mesh.id].view_state() == "sending"
+
+
+def test_a_big_send_slower_than_the_idle_limit_still_arrives(
+    make_node: NodeFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page hands a big file to its own app quickly; the app then takes its time sending."""
+    from tests.test_mesh import owner, send_in_chunks
+
+    payload = secrets.token_bytes(9_000_000)  # five pieces from app to app
+    a, b, job = accepted_but_never_sent(make_node, payload)
+    sent, receive, pieces = a.mesh._jobs[job], b.mesh.receive_chunk, 0
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        nonlocal pieces
+        pieces += 1
+        sent.created -= RECEIVE_IDLE * 0.3  # this piece took three minutes…
+        sent.active -= RECEIVE_IDLE * 0.3
+        a.mesh._expire_sessions(now=time.monotonic())  # …and housekeeping came by
+        return receive(*args, **kwargs)
+
+    monkeypatch.setattr(b.mesh, "receive_chunk", slow)
+    send_in_chunks(owner(a), job, payload, "slow")
+    delivery = sent.deliveries[b.mesh.id]
+    assert (delivery.view_state(), delivery.reason, pieces) == ("done", "", 5)
+    assert (Path(b.config.storage_dir) / "trip.mov").read_bytes() == payload
 
 
 # ------------------------------------------------------- nothing left behind
