@@ -431,6 +431,28 @@ export async function api(path, { method = "GET", json, headers = {}, timeout = 
 
 // ------------------------------------------------------------------ toasts
 
+let closed = null; // where something just was, and until when taps there are ignored
+
+/** Call before hiding ``el``: the second tap of a double tap mustn't press what was behind it. */
+export function ignoreTapsOn(el) {
+  const spot = el.getBoundingClientRect();
+  if (spot.width) closed = { spot, until: performance.now() + 400 };
+}
+
+window.addEventListener(
+  "click",
+  (event) => {
+    // detail 0: a key or a script pressed it, not a finger.
+    if (!closed || !event.detail || event.timeStamp > closed.until) return;
+    const { left, right, top, bottom } = closed.spot;
+    const { clientX: x, clientY: y } = event;
+    if (x < left || x > right || y < top || y > bottom) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  },
+  true,
+);
+
 export function toast(message, { tone = "info", icon: iconName, action, duration = 3200 } = {}) {
   const host = $("#toasts");
   while (host.children.length >= 3) host.firstElementChild.remove();

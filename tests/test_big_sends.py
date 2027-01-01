@@ -65,6 +65,9 @@ class Link:
             far = socket.create_connection(("127.0.0.1", self.target), 5)
             far.settimeout(None)
             self._open |= {near, far}
+            if not self.up:  # it went while this one was being connected
+                hang_up(near)
+                hang_up(far)
             for a, b, out in ((near, far, True), (far, near, False)):
                 threading.Thread(target=self._pump, args=(a, b, out), daemon=True).start()
 
@@ -314,4 +317,191 @@ def test_a_connection_the_receiver_closed_meanwhile_is_opened_again(
     p = pair([("trip.mov", payload)])
     monkeypatch.setattr(http.client.HTTPResponse, "read", read)
     send_in_chunks(p.page, p.job, payload, "closed")
+    assert p.received() == {"trip.mov": payload}
+
+
+# ------------------------------------------------------------------ pausing
+
+
+def arrived(p: Any) -> int:
+    return int(p.session.files[0].received)
+
+
+def pausing(p: Any, paused: bool) -> None:
+    status, _ = p.page("POST", f"/api/send/{p.job}/pause", {"paused": paused})
+    assert status == 200
+
+
+def start_slowly(p: Any, monkeypatch: pytest.MonkeyPatch, payload: bytes) -> threading.Thread:
+    """Send ``payload``, each piece taking a while to arrive; returns when a few have."""
+    receive = p.b.mesh.receive_chunk
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.15)
+        return receive(*args, **kwargs)
+
+    monkeypatch.setattr(p.b.mesh, "receive_chunk", slow)
+
+    def page() -> None:
+        with contextlib.suppress(AssertionError):  # 410: it was canceled
+            send_in_chunks(p.page, p.job, payload, "pause")
+
+    sending = threading.Thread(target=page, daemon=True)
+    sending.start()
+    wait_for(lambda: arrived(p) > 0)
+    return sending
+
+
+def test_pause_stops_the_pieces_between_the_apps(
+    pair: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = secrets.token_bytes(40_000_000)
+    p = pair([("trip.mov", payload)])
+    sending = start_slowly(p, monkeypatch, payload)
+    pausing(p, True)
+    at = arrived(p)
+    time.sleep(1)  # those on their way land
+    still = arrived(p)
+    assert still - at <= 3 * PIECE
+    time.sleep(1.5)
+    assert arrived(p) == still < len(payload)
+    assert p.target()["state"] in {"accepted", "sending"}
+    pausing(p, False)
+    sending.join(20)
+    assert (p.target()["state"], p.target()["verified"]) == ("done", True)
+    assert p.received() == {"trip.mov": payload}
+
+
+def test_going_on_after_a_pause_does_not_send_it_twice(
+    pair: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page sends the last piece again to hear how it ended; that isn't another send."""
+    payload = secrets.token_bytes(40_000_000)
+    p = pair([("trip.mov", payload)])
+    pushes, push = [], p.a.mesh._push_chunked
+    monkeypatch.setattr(p.a.mesh, "_push_chunked", lambda *args: pushes.append(1) or push(*args))
+    sending = start_slowly(p, monkeypatch, payload)
+    last = (len(payload) - 1) // PIECE * PIECE
+    answers: list[Any] = []
+
+    def again() -> None:
+        answers.append(
+            p.page(
+                "PUT",
+                f"/api/send/{p.job}/files/0",
+                data=payload[last:],
+                headers={
+                    "Content-Range": f"bytes {last}-{len(payload) - 1}/{len(payload)}",
+                    "X-Upload-Id": "pause",
+                },
+            )
+        )
+
+    asking = []
+    for _ in range(3):
+        pausing(p, True)
+        pausing(p, False)
+        asking.append(threading.Thread(target=again, daemon=True))
+        asking[-1].start()
+        time.sleep(0.4)
+    assert [t.is_alive() for t in asking] == [False, False, True]  # only the newest waits
+    sending.join(20)
+    asking[-1].join(20)
+    assert answers[-1][0] == 201
+    assert answers[-1][1]["done"] is True
+    assert len(pushes) == 1
+    assert p.received() == {"trip.mov": payload}
+
+
+def test_a_paused_send_can_be_canceled(pair: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = secrets.token_bytes(40_000_000)
+    p = pair([("trip.mov", payload)])
+    sending = start_slowly(p, monkeypatch, payload)
+    pausing(p, True)
+    p.page("DELETE", f"/api/send/{p.job}")
+    sending.join(5)
+    assert not sending.is_alive()
+    assert p.target()["state"] == "canceled"
+
+
+def test_a_send_paused_for_too_long_ends_and_says_why(
+    pair: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = secrets.token_bytes(40_000_000)
+    p = pair([("trip.mov", payload)])
+    sending = start_slowly(p, monkeypatch, payload)
+    pausing(p, True)
+    time.sleep(0.5)
+    p.a.mesh._expire_sessions(time.monotonic() + mesh_module.RECEIVE_IDLE + 1)
+    sending.join(5)
+    assert not sending.is_alive()
+    assert p.target()["state"] == "failed"
+    assert p.target()["reason"] == "Paused for over 10 minutes, so it stopped. Retry to send it."
+
+
+# ------------------------------------------------- saved, but the answer is lost
+
+
+def lose_the_answer(p: Any, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The file arrives whole, and the link drops before the answer to that does."""
+    link = p.a.mesh._jobs[p.job].deliveries[p.b.mesh.id].link
+    request, lost = link.request, [0]
+
+    def lossy(peer: Any, method: str, *args: Any, **kwargs: Any) -> Any:
+        status, raw = request(peer, method, *args, **kwargs)
+        if method == "PUT" and status == 201 and not lost[0]:
+            lost[0] += 1
+            raise ConnectionResetError
+        return status, raw
+
+    monkeypatch.setattr(link, "request", lossy)
+    return lost
+
+
+@pytest.mark.parametrize("size", [9_000_000, 50_000])
+def test_a_saved_file_is_not_failed_when_the_last_answer_is_lost(
+    pair: Any, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    payload = secrets.token_bytes(size)
+    p = pair([("trip.mov", payload)])
+    lost = lose_the_answer(p, monkeypatch)
+    if size > 4 * 1024 * 1024:
+        send_in_chunks(p.page, p.job, payload, "lost")
+    else:
+        p.page("PUT", f"/api/send/{p.job}/files/0", data=payload)
+    assert lost == [1]
+    assert p.received() == {"trip.mov": payload}
+    target = p.target()
+    assert (target["state"], target["reason"], target["verified"]) == ("done", "", True)
+    assert p.session.state == "done"
+
+
+def test_the_last_piece_again_while_the_file_is_being_saved(
+    pair: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link drops while the receiver still saves: it's told to ask again, not "failed"."""
+    payload = secrets.token_bytes(9_000_000)
+    p = pair([("trip.mov", payload)])
+    link = p.a.mesh._jobs[p.job].deliveries[p.b.mesh.id].link
+    finish, finished, request, cut = p.b.mesh.storage.finish_chunked, [0], link.request, [0]
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        finished[0] += 1
+        time.sleep(1.5)
+        saved = finish(*args, **kwargs)
+        time.sleep(0.5)
+        return saved
+
+    def impatient(peer: Any, method: str, path: str, body: Any, headers: Any, **kw: Any) -> Any:
+        if headers.get("Content-Range", "").endswith("8999999/9000000") and not cut[0]:
+            cut[0] += 1
+            kw["timeout"] = 0.5
+        return request(peer, method, path, body, headers, **kw)
+
+    monkeypatch.setattr(p.b.mesh.storage, "finish_chunked", slow)
+    monkeypatch.setattr(link, "request", impatient)
+    send_in_chunks(p.page, p.job, payload, "saving")
+    assert (cut, finished) == ([1], [1])
+    assert p.target()["state"] == "done"
+    assert [(f.state, f.error) for f in p.session.files] == [("done", "")]
     assert p.received() == {"trip.mov": payload}

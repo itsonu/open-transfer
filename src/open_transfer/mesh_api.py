@@ -781,6 +781,11 @@ def register(
         mesh.cancel_job(job_id, viewer().id)
         return jsonify({"ok": True})
 
+    @app.post("/api/send/<job_id>/pause")
+    def ui_send_pause(job_id: str) -> Response:
+        mesh.pause_job(job_id, viewer(), body_json().get("paused") is True)
+        return jsonify({"ok": True})
+
     @app.delete("/api/send/<job_id>/targets/<target_id>")
     def ui_send_cancel_target(job_id: str, target_id: str) -> Response:
         mesh.cancel_target(job_id, viewer(), target_id)

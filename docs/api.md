@@ -133,6 +133,7 @@ These power the device grid. "Owner" means a request from the device itself
 | `POST /api/invites` `{}` → `{token, url, expires_in}` · `GET /api/invites` | owner | Mint a single-use guest link (`/?invite=…`): lets one visitor past the PIN for a day, as a guest. The link works once, within 10 minutes by default (`ttl`: 60–3600 s). A guest isn't paired: their files ask first |
 | `DELETE /api/invites/<token>` | owner | Cancel a guest link nobody has used yet (`404` if it was used or has run out) |
 | `GET /api/guests` → `{guests: [{id, name, until}]}` · `DELETE /api/guests/<id>` | owner | Who is here as a guest, and until when (Unix time) / sign one out now and stop what they're sending |
+| `POST /api/send/<job>/pause` `{paused: true \| false}` | job creator | Stop passing a big file on to other apps (the pieces on their way still land), or go on. Paused for over 10 minutes, the send ends as failed |
 | `DELETE /api/send/<job>` · `DELETE /api/send/<job>/targets/<id>` | job creator | Cancel everything / one receiver |
 | `POST /api/send/<job>/retry` `{to?: [ids], id?}` | job creator | Re-offer the job's files to declined/failed/expired targets → `201 {job}` (receiver is asked again; `id` as above) |
 

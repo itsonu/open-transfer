@@ -227,6 +227,7 @@ class IncomingFile:
     verified: bool = False
     hasher: Any = field(default=None, repr=False)  # chunked: hash of the bytes so far, in order
     hashed: int = 0
+    saving: bool = False  # chunked: every piece is here, and it's being put in its place
 
 
 @dataclass
@@ -386,6 +387,9 @@ class Job:
     recorded: bool = False  # written to history
     retry: bool = False  # a Retry: receivers skip the files they already have
     send_id: str = ""  # made by the page: asked again with it, this is the send it gets
+    paused: bool = False  # by the page: nothing more goes out until it goes on
+    relaying: set[int] = field(default_factory=set)  # files on their way to the receivers
+    asked: int = 0  # how often the page asked again how one of those ended
 
 
 # ====================================================================== mesh
@@ -442,6 +446,7 @@ class Mesh:
         self._incoming: dict[str, IncomingSession] = {}
         self._jobs: dict[str, Job] = {}
         self._listeners: list[Listener] = []
+        self._offered: set[str] = set()  # requests the listeners heard of, until they're over
         self._signatures = SignatureChecker()
         self._pair_limiter = RateLimiter(attempts=5, window=60)
         self._pair_pending: dict[str, tuple[srp.Server, dict[str, Any], str, float]] = {}
@@ -546,7 +551,8 @@ class Mesh:
             )
 
     def add_listener(self, listener: Listener) -> None:
-        """Get told about ``"offer"`` and ``"received"`` events (desktop/Android notifications)."""
+        """Get told about ``"offer"``, ``"offer_over"`` and ``"received"`` events
+        (desktop/Android notifications)."""
         self._listeners.append(listener)
 
     def _emit(self, event: str, data: dict[str, Any]) -> None:
@@ -555,6 +561,15 @@ class Mesh:
                 listener(event, data)
             except Exception:
                 log.debug("listener failed for %s", event, exc_info=True)
+
+    def _offers_over(self) -> None:
+        """Answered (on any screen), taken back or expired: its notification can go."""
+        with self._lock:
+            waiting = {s.id for s in self._incoming.values() if s.state == PENDING}
+            over = self._offered - waiting
+            self._offered &= waiting
+        for session_id in over:
+            self._emit("offer_over", {"id": session_id})
 
     # ---------------------------------------------------------------- wire
 
@@ -1637,6 +1652,8 @@ class Mesh:
                 session.total,
             )
             self._emit("offer", self._incoming_view(session))
+            with self._lock:
+                self._offered.add(session.id)
         return session
 
     def open_offer(
@@ -1757,6 +1774,7 @@ class Mesh:
             else:
                 session.state, session.finished = DECLINED, time.monotonic()
                 session.reason = "Declined"
+        self._offers_over()
         return session
 
     def cancel_incoming(self, session_id: str, viewer: Viewer | None, *, secret: str = "") -> None:
@@ -1770,6 +1788,7 @@ class Mesh:
                 return
             session.state, session.finished = CANCELED, time.monotonic()
             session.reason = "Canceled by the sender" if viewer is None else "Canceled"
+        self._offers_over()
 
     def offer_status(self, session_id: str, secret: str) -> dict[str, Any]:
         session = self._session_by_secret(session_id, secret)
@@ -2293,13 +2312,26 @@ class Mesh:
         return self._mark_kept(job, index)
 
     def _verify_sinks(self, sinks: list[_Sink], index: int, digest: str) -> None:
+        """``digest`` is the whole file's, also when a sink stopped early."""
         for sink in sinks:
             if sink.ok and sink.delivery.session is None:
                 problem = self._verify_remote(sink.delivery, index, digest, sink.size)
                 if problem:
                     sink.ok, sink.error = False, problem
+            elif sink.lost:  # only the answer, maybe: then the file is there
+                self._verify_remote(sink.delivery, index, digest, sink.size, timeout=5.0)
+                if index in sink.delivery.verified:
+                    sink.ok, sink.error = True, ""
 
-    def _verify_remote(self, delivery: Delivery, index: int, digest: str, size: int) -> str:
+    def _verify_remote(
+        self,
+        delivery: Delivery,
+        index: int,
+        digest: str,
+        size: int,
+        *,
+        timeout: float = STALL_TIMEOUT,
+    ) -> str:
         """Ask the receiving app whether what it wrote has our checksum ("" = fine)."""
         peer = delivery.peer
         if peer is None:
@@ -2318,7 +2350,7 @@ class Mesh:
                 f"{P2P}/offers/{delivery.remote_id}/files/{index}/verify",
                 body=claim,
                 headers={"X-OT-Secret": delivery.remote_secret},
-                timeout=STALL_TIMEOUT,
+                timeout=timeout,
                 link=delivery.link,
             )
         except OSError:
@@ -2394,6 +2426,8 @@ class Mesh:
             raise MeshError(404, "not_found", "No such file in this transfer.")
         if index in job.relayed:  # a resumed upload re-sending a piece: already done
             return dict(job.relayed[index])
+        if index in job.relaying:
+            return self._relay_ended(job, index)
         job.started = job.started or time.monotonic()
         job.active = time.monotonic()
         size = int(job.files[index]["size"])
@@ -2437,7 +2471,31 @@ class Mesh:
                 "done": False,
                 "ranges": info.get("ranges", []),
             }
-        return self._relay_complete(job, index, upload_id, size)
+        with self._lock:
+            first = index not in job.relaying
+            job.relaying.add(index)
+        if not first:
+            return self._relay_ended(job, index)
+        try:
+            return self._relay_complete(job, index, upload_id, size)
+        finally:
+            job.relaying.discard(index)
+
+    def _relay_ended(self, job: Job, index: int) -> dict[str, Any]:
+        """Paused and resumed, the page sends a piece again to hear how the file ended:
+        wait for the send that's on its way. Only the newest one asking waits, so
+        pressing Pause many times can't use up the server's threads."""
+        with self._lock:
+            asked = job.asked = job.asked + 1
+        while index in job.relaying:
+            if job.asked > asked:
+                raise MeshError(409, "asked_again", "Another request is waiting for this file.")
+            time.sleep(0.2)
+        if index in job.relayed:
+            return dict(job.relayed[index])
+        if job.canceled:
+            raise MeshError(410, CANCELED, "This transfer was canceled.")
+        raise MeshError(409, "no_receivers", "Nobody accepted this transfer.")
 
     def _relay_complete(self, job: Job, index: int, upload_id: str, size: int) -> dict[str, Any]:
         """The last chunk arrived: stream the assembled file to every receiver.
@@ -2534,11 +2592,8 @@ class Mesh:
                             chunk = src.read(RESUMABLE_CHUNK_SIZE)
                             if not chunk:
                                 break
-                            hasher.update(chunk)
-                            live = [s for s in small_sinks if s.alive]
-                            if not live or job.canceled:
-                                break
-                            for sink in live:
+                            hasher.update(chunk)  # all of it, for _verify_sinks
+                            for sink in [s for s in small_sinks if s.alive]:
                                 sink.feed(chunk)
                 except OSError as exc:
                     for sink in small_sinks:
@@ -2608,6 +2663,10 @@ class Mesh:
         moved, sent = time.monotonic(), 0
         errors: list[str] = []  # the first one ends the send, and stops the other pieces
 
+        def over() -> bool:  # FAILED: it was paused, or stood still, for too long
+            ended = delivery.canceled or delivery.state == FAILED
+            return job.canceled or ended or self._stop.is_set()
+
         def push(offset: int, data: bytes) -> None:
             nonlocal moved, sent
             # Content-Range stays in plaintext positions; pieces are whole records.
@@ -2617,11 +2676,14 @@ class Mesh:
                 timeout = max(timeout, size / FINISH_RATE)
             give_up, failures = 0.0, 0
             while True:
+                while job.paused and not errors and not over():
+                    time.sleep(0.2)
+                    moved = time.monotonic()  # a link that's gone afterwards gets its full time
                 with alone if failures else contextlib.nullcontext():
                     if errors:
                         return
-                    if job.canceled or delivery.canceled or self._stop.is_set():
-                        errors.append("Canceled")
+                    if over():
+                        errors.append(delivery.reason or "Canceled")
                         return
                     try:
                         status, raw = delivery.link.request(
@@ -2727,13 +2789,15 @@ class Mesh:
         with self._lock:
             if session.state in {DECLINED, EXPIRED, CANCELED}:
                 raise MeshError(410, session.state, session.reason or "This transfer was stopped.")
-            if session.state not in {ACCEPTED, RECEIVING}:
-                raise MeshError(409, "not_accepted", "The receiver hasn’t accepted yet.")
             if not 0 <= index < len(session.files):
                 raise MeshError(404, "not_found", "No such file in this transfer.")
             item = session.files[index]
-            if item.state == DONE:
+            if item.state == DONE:  # our answer to its last piece got lost: say so again
                 return {"received": item.size, "total": item.size, "done": True}
+            if item.saving:
+                raise MeshError(503, "saving", "Still saving this file.")  # asked again soon
+            if session.state not in {ACCEPTED, RECEIVING}:
+                raise MeshError(409, "not_accepted", "The receiver hasn’t accepted yet.")
             if item.state not in {"waiting", RECEIVING, FAILED}:
                 raise MeshError(409, "not_accepted", "The receiver hasn’t accepted yet.")
             if total != item.size:
@@ -2799,11 +2863,15 @@ class Mesh:
                 "ranges": status.get("ranges", []),
             }
         # Last chunk: publish and mark done (same tail as receive_file).
+        with self._lock:
+            if item.saving:
+                raise MeshError(503, "saving", "Still saving this file.")
+            item.saving = True
         try:
             saved = store.finish_chunked(key, item.name, max_size=self.config.max_upload_size)
         except (StorageError, OSError, ValueError) as exc:
             with self._lock:
-                item.state = FAILED
+                item.state, item.saving = FAILED, False
                 item.error = str(exc) if isinstance(exc, StorageError) else "Interrupted"
                 self._maybe_finish(session)
             raise
@@ -2815,7 +2883,7 @@ class Mesh:
         saved = self._place(store, session, item, saved)
         with self._lock:
             item.state, item.saved_name, item.received = DONE, saved.name, item.size
-            item.sha256, item.hasher = digest, None
+            item.sha256, item.hasher, item.saving = digest, None, False
             item.mac = filecrypt.verify_mac(cipher.key, digest) if cipher else ""
             self._maybe_finish(session)
         if session.target == self.id:
@@ -2958,6 +3026,10 @@ class Mesh:
         job.finished = job.finished or time.monotonic()
         for delivery in job.deliveries.values():
             self._cancel_delivery(delivery)
+
+    def pause_job(self, job_id: str, viewer: Viewer, paused: bool) -> None:
+        job = self.job_for(job_id, viewer)
+        job.paused, job.active = paused, time.monotonic()
 
     def cancel_target(self, job_id: str, viewer: Viewer, target_id: str) -> None:
         job = self.job_for(job_id, viewer)
@@ -3316,12 +3388,15 @@ class Mesh:
             for d in job.deliveries.values():
                 if d.session is not None or d.view_state() not in {ACCEPTED, "sending"}:
                     continue
-                if d.sent == 0 and idle > OFFER_TTL * 2:
+                if d.sent == 0 and idle > OFFER_TTL * 2 and not job.paused:
                     reason = "Nothing was sent: the window sending it closed. Choose the files again to send them."
+                elif job.paused and idle > RECEIVE_IDLE:
+                    reason = "Paused for over 10 minutes, so it stopped. Retry to send it."
                 elif d.sent and idle > RECEIVE_IDLE:
                     reason = "Stopped partway: the window sending it closed. Choose the files again to send them."
                 else:
                     continue
+                d.reason = reason  # first: what's sending it reads it
                 self._cancel_delivery(d)  # tells the receiver
                 d.canceled, d.state, d.reason = False, FAILED, reason  # failed, not canceled by you
             if not job.finished and all(d.view_state() in FINAL for d in job.deliveries.values()):
@@ -3362,6 +3437,7 @@ class Mesh:
         while not self._stop.wait(2.0):
             now = time.monotonic()
             self._expire_sessions(now)
+            self._offers_over()
             if now - last_sweep >= 3600:  # staged pieces a crash left behind
                 last_sweep = now
                 self.storage.chunks.cleanup()
@@ -3920,6 +3996,7 @@ class _Sink:
         self.reader = _QueueReader(self._count)
         self.ok = False
         self.error = ""
+        self.lost = False  # the link to another app failed: it may have the file all the same
         self._finished = threading.Event()
         self._thread = threading.Thread(target=self._run, name="ot-send", daemon=True)
 
@@ -3975,6 +4052,7 @@ class _Sink:
                 self._put_remote()
             self.ok = True
         except Exception as exc:
+            self.lost = self.delivery.session is None and isinstance(exc, OSError)
             self.error = self.error or _describe_error(exc, self.delivery)
             log.debug("delivery to %s failed", self.target_id, exc_info=True)
         finally:

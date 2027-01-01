@@ -30,6 +30,16 @@ SLOW_UPLOADS = """() => {
 }"""
 
 
+# The same for the pieces of a big file: time to press Pause.
+SLOW_PIECES = """() => {
+    const send = window.fetch;
+    window.fetch = async (url, options = {}) => {
+        if (options.method === "PUT") await new Promise((done) => setTimeout(done, 400));
+        return send(url, options);
+    };
+}"""
+
+
 def many_files(folder: Path, n: int) -> dict[str, bytes]:
     folder.mkdir()
     files = {f"note {i:02}.txt": f"note {i}".encode() * (i + 1) for i in range(n)}
@@ -106,3 +116,60 @@ def test_a_lost_link_says_reconnecting(devices, page, second_page, tmp_path) -> 
     expect(tile(page, "Bravo")).to_contain_text("Reconnecting…")
     gone["now"] = False
     expect(page.locator(".toast", has_text="Sent to Bravo")).to_be_visible(timeout=10_000)
+
+
+def test_pause_says_how_much_arrived_and_stops_there(devices, page, second_page, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """It read "Paused at 98%" (what the page had given its own app) and went on sending."""
+    film = tmp_path / "film.mov"
+    film.write_bytes(b"film" * 10_000_000)
+    asked: list[bool] = []
+    page.route(
+        "**/api/send/*/pause",
+        lambda route: (asked.append(route.request.post_data_json["paused"]), route.continue_()),
+    )
+    page.add_init_script(f"({SLOW_PIECES})()")
+
+    def app(route) -> None:  # type: ignore[no-untyped-def]
+        headers = {k: v for k, v in route.request.headers.items() if k != "if-none-match"}
+        response = route.fetch(headers=headers)
+        data = response.json()
+        for job in data.get("outgoing", []):
+            for target in job["targets"]:
+                if target["state"] == "accepted":  # Bravo has this much of it already
+                    target.update(sent=12_000_000)
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/state*", app)
+    offer(page, second_page, devices, [film])
+    expect(page.locator(".job .row-sub")).to_contain_text("12 MB of 40 MB", timeout=15_000)
+    page.get_by_role("button", name="Pause sending film.mov").dispatch_event("click")
+    expect(page.locator(".job .row-sub")).to_have_text("Paused · 12 MB of 40 MB")
+    page.get_by_role("button", name="Resume sending film.mov").click()
+    expect(page.locator(".toast", has_text="Sent to Bravo")).to_be_visible(timeout=20_000)
+    assert asked == [True, False]
+    assert arrived(devices[1]) == {"film.mov": film.read_bytes()}
+
+
+def test_a_send_that_ends_while_paused_can_be_retried(devices, page, second_page, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    film = tmp_path / "film.mov"
+    film.write_bytes(b"film" * 10_000_000)
+    ended = {"now": False}
+
+    def app(route) -> None:  # type: ignore[no-untyped-def]
+        headers = {k: v for k, v in route.request.headers.items() if k != "if-none-match"}
+        response = route.fetch(headers=headers)
+        data = response.json()
+        for job in data.get("outgoing", []):
+            for target in job["targets"]:
+                if ended["now"]:
+                    target.update(state="failed", reason="Paused for over 10 minutes")
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/state*", app)
+    page.add_init_script(f"({SLOW_PIECES})()")
+    offer(page, second_page, devices, [film])
+    page.get_by_role("button", name="Pause sending film.mov").dispatch_event("click")
+    expect(page.get_by_role("button", name="Resume sending film.mov")).to_be_visible()
+    ended["now"] = True
+    expect(page.get_by_role("button", name="Retry sending film.mov")).to_be_visible(timeout=15_000)
+    expect(page.get_by_role("button", name="Resume sending film.mov")).to_have_count(0)

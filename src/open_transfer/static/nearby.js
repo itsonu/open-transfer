@@ -3,7 +3,7 @@
 // and renaming this device.
 
 import { DIRECT_MAX_BYTES, directSupported, handleSignals, sendDirect } from "./direct.js";
-import { $, ApiError, addHistory, api, copyText, deliveredBytes, formatBytes, formatDuration, guessKind, h, icon, looksSensitive, newUploadId, plural, pushSample, SENSITIVE_REASONS, shouldChunk, sparklineSVG, state, toast, uploadParallel } from "./lib.js";
+import { $, ApiError, addHistory, api, copyText, deliveredBytes, formatBytes, formatDuration, guessKind, h, icon, ignoreTapsOn, looksSensitive, newUploadId, plural, pushSample, SENSITIVE_REASONS, shouldChunk, sparklineSVG, state, toast, uploadParallel } from "./lib.js";
 import { saveThumb } from "./activity.js";
 import { isImage, isVideo, makeThumb, openMenu, openPreview, openSheet, placeMenu, videoThumb } from "./media.js";
 import { notify } from "./notify.js";
@@ -774,6 +774,7 @@ function renderSendBar() {
   $("#send-for").hidden = !ids.length;
   $("#send-for-names").textContent = `For ${listed(names)}`;
   $("#send-section").classList.toggle("has-chosen", ids.length > 0);
+  if (!files.length) ignoreTapsOn(bar);
   bar.hidden = !files.length; // choosing a device only selects it
   document.body.classList.toggle("has-send-bar", !bar.hidden);
   if (bar.hidden) return;
@@ -955,6 +956,10 @@ function serverJob(id) {
 function pumpJobs() {
   for (const job of mesh.jobs.values()) {
     if (job.state === "running") {
+      if (job.paused && serverJob(job.id)?.targets.every((t) => FINAL.has(t.state))) {
+        job.paused = false; // it ended meanwhile: paused for too long, or canceled over there
+        relayDone(job);
+      }
       checkFinished(job);
       continue;
     }
@@ -1155,7 +1160,7 @@ function stopUploads(job) {
   const going = [...job.xhrs.values()];
   job.xhrs.clear(); // first: what's left here counts as on its way
   for (const { xhr } of going) xhr.abort();
-  job.fileLoaded = 0;
+  if (going.length) job.fileLoaded = 0; // small files start again; a big one goes on from here
 }
 
 function uploadNext(job) {
@@ -1253,46 +1258,49 @@ async function uploadNextChunked(job) {
     if (job.state === "finished") return;
     job.uploaded += total;
     job.fileLoaded = 0;
-    job.chunkNote = "";
     job.sent.add(job.index);
     uploadNext(job);
   } catch (err) {
     if (err.paused || job.abortChunk.signal.aborted) {
-      if (job.wantCancel || job.state === "finished") return;
-      job.paused = true;
-      job.chunkNote = `Paused at ${Math.floor((job.fileLoaded / Math.max(1, total)) * 100)}% — resume to continue`;
-      scheduleJobRender();
-      return;
+      return; // pauseJob or cancelJob did that
     }
     if (job.state === "finished") return;
     const message = err.message || "Sending failed. Retry to resume where it stopped.";
     job.error = message;
-    job.chunkNote = "";
     relayDone(job);
     if (err.status !== 410) toast(message, { tone: "error", icon: "alert" });
   }
   ctx.requestPoll();
 }
 
-function pauseJob(job) {
-  if (!jobActive(job) || job.paused) return;
+/** Tell the app too: it passes on what it already has, long after the page gave it the last piece. */
+async function setPaused(job, paused) {
+  try {
+    await api(`/api/send/${encodeURIComponent(job.id)}/pause`, { method: "POST", json: { paused } });
+    return job.state !== "finished" && job.paused !== paused;
+  } catch (err) {
+    toast(err.message, { tone: "error", icon: "alert" });
+    return false;
+  }
+}
+
+async function pauseJob(job) {
+  if (!jobActive(job) || job.paused || !(await setPaused(job, true))) return;
   job.paused = true;
   stopUploads(job);
   job.abortChunk?.abort();
   scheduleJobRender();
 }
 
-function resumeJob(job) {
-  if (!job.paused) return;
+async function resumeJob(job) {
+  if (!job.paused || !(await setPaused(job, false))) return;
   job.paused = false;
-  job.chunkNote = "";
   scheduleJobRender();
   if (job.relayRunning) uploadNext(job);
   else queueRelay(job);
 }
 
 async function cancelJob(job) {
-  job.wantCancel = true;
   job.state = "finished";
   job.finishedAt = Date.now();
   job.paused = false;
@@ -1449,7 +1457,7 @@ function renderJobs() {
     measureSpeed(job, done);
     const reconnecting = view.targets.some((t) => t.reconnecting);
     let headline;
-    if (job.paused) headline = job.chunkNote || `Paused · ${formatBytes(done)} of ${formatBytes(view.total)}`;
+    if (job.paused) headline = `Paused · ${formatBytes(done)} of ${formatBytes(view.total)}`;
     else if (job.state === "waiting") headline = `${formatBytes(view.total)} · waiting for ${plural(view.targets.filter((t) => t.state === "waiting" || t.state === "offering").length, "answer")}`;
     else if (reconnecting) headline = `${formatBytes(done)} of ${formatBytes(view.total)} · Reconnecting…`;
     else if (job.state === "running" && (job.relayRunning || done < own)) {
@@ -1461,7 +1469,9 @@ function renderJobs() {
     const anyAccepted = view.targets.some((t) => t.state === "accepted");
     const retryable = view.targets.some((t) => RETRYABLE.has(t.state));
     const active = jobActive(job) && !job.paused;
-    const pausable = job.state === "running" && job.relayRunning && !job.paused;
+    // What goes straight to a browser can't be paused, so then there is no Pause.
+    const straight = [...(job.direct?.values() || [])].some((d) => d.state === "trying" || d.state === "sending");
+    const pausable = job.state === "running" && job.relayRunning && !job.paused && !straight;
     const mainCol = h("div", { class: "row-main" }, h("span", { class: "row-title", title }, title), h("span", { class: "row-sub" }, headline));
     if (job.samples?.length >= 2 && job.state === "running") {
       const spark = sparklineSVG(job.samples);
@@ -1663,6 +1673,7 @@ function showNextPrompt() {
     if (current && current.state === "expired") toast(`The transfer from ${current.from.name} expired`, { icon: "alert" });
     if (current && current.state === "canceled") toast(`${current.from.name} canceled`, { icon: "x" });
     mesh.promptId = null;
+    ignoreTapsOn(dialog);
     if (dialog.open) dialog.close();
     if (lastFocus?.isConnected) lastFocus.focus();
     lastFocus = null;
@@ -1744,6 +1755,7 @@ async function decide(accept) {
     toast(err.message, { tone: "error", icon: "alert" });
   }
   mesh.promptId = null;
+  ignoreTapsOn($("#incoming-dialog"));
   $("#incoming-dialog").close();
   mesh.etag = null;
   ctx.requestPoll();

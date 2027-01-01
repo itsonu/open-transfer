@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 /**
  * Passed to `open_transfer.android.start()`; Python calls [onEvent] (on its own threads)
- * with `"offer"`, `"received"` and `"clipboard"` events. Must stay a public class with a
+ * with `"offer"`, `"offer_over"`, `"received"` and `"clipboard"` events. Must stay a public class with a
  * public method so Chaquopy can call it by reflection.
  */
 class PythonEvents(context: Context) {
@@ -17,6 +17,8 @@ class PythonEvents(context: Context) {
         try {
             when (name) {
                 "offer" -> if (!TransferService.isUiVisible) Notifications.showOffer(app, json)
+                // Answered on any screen, taken back or expired.
+                "offer_over" -> Notifications.clearOffer(app, JSONObject(json).optString("id"))
                 // A clip from another of your devices: straight onto the clipboard.
                 "clipboard" -> ClipSync.write(app, json)
                 "received" -> {

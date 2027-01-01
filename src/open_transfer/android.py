@@ -10,7 +10,8 @@ run exactly the same server, discovery and transfer code as desktops::
 
 ``listener`` is any Java/Kotlin object with ``onEvent(name: String, json: String)``;
 it's told about ``"offer"`` (someone wants to send files — show a
-notification, whose Accept / Decline call :func:`decide`), ``"received"`` (a file was saved — run the media scanner) and
+notification, whose Accept / Decline call :func:`decide`), ``"offer_over"`` (that was answered
+somewhere, taken back or expired — remove it), ``"received"`` (a file was saved — run the media scanner) and
 ``"clipboard"`` (a clip from another of your devices — put it on the
 clipboard; Android allows that from the background).
 

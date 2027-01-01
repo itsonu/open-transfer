@@ -21,6 +21,8 @@ def send_file(pg, to: str, path: Path) -> None:  # type: ignore[no-untyped-def]
     tile(pg, to).locator(".device-button").click()
     pg.set_input_files("#file-input", str(path))
     pg.click("#send-go")
+    expect(pg.locator("#send-bar")).to_be_hidden()
+    pg.wait_for_timeout(400)  # taps where it was are ignored: nobody chooses the next file so fast
 
 
 def test_activity_by_day_with_search_and_filters(
@@ -97,6 +99,7 @@ def test_new_sends_wait_their_turn(
     expect(queued).to_have_count(0, timeout=10_000)
     expect(page.locator(".job", has_text="file-4.txt")).to_be_visible()
     second_page.locator("#incoming-accept").click(timeout=10_000)  # file 2
+    second_page.wait_for_timeout(500)  # the second tap of a double tap mustn't accept this one
     second_page.locator("#incoming-accept").click(timeout=10_000)  # file 4
     expect(page.locator(".job", has_text="file-4.txt").locator(".job-target")).to_contain_text(
         "Delivered", timeout=10_000
