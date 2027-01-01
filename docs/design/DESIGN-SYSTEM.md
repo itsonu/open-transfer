@@ -187,7 +187,7 @@ Places have addresses, so **Android's Back button works**: `MainActivity.kt` alr
 - With devices selected: also a **Clipboard** button, and "For Pixel 8 and Galaxy Tab S9".
 - Below: one row with the newest file you received.
 - Desktop hint: "Or drop files on a device". The whole window accepts drops, as now.
-- **After files are chosen** (picker, drop, paste or Android share): the existing `#send-bar` **replaces the dock** until you send or clear. Show the files, "To …", and **Send**. Preview, Folder, Text and Fast go behind one "…" button there.
+- **After files are chosen** (picker, drop, paste or Android share): the existing `#send-bar` **replaces the dock** until you send or clear. Show the files, "To …", and **Send**. Preview, Folder and Text go behind one "…" button there.
 - **No devices:** one card, "Add your first device", one button. Keep the "Not seeing a device?" help.
 
 ### Shelf *(needs backend, section 10)*

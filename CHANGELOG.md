@@ -27,7 +27,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **A big send survives a link that drops.** It says “Reconnecting…”, keeps trying for a minute and goes on from where it was. Before, it gave up after about 3 seconds, and a drop in the middle of a piece could end it at once with “The receiver hasn’t accepted yet”. The receiving device needs this version too.
 - **Much faster on Wi‑Fi that answers slowly.** Pieces of a big file share one connection instead of opening a new one each, and small files go three at a time.
 
+### Removed
+- **Fast mode** (sending once without encryption). Between a phone and a computer on Wi‑Fi it was 9% faster one way and 17% the other, too little to give up encryption for. Every send between two apps of this version is encrypted. A Fast send from 4.1.0–4.1.2 still asks first.
+
 ### Security
+- **“Encrypted transfers only” now refuses Fast sends too.** A Fast send from an older version used to ask, and a yes let it in unencrypted. Now it is refused, and the sender is told to turn off Fast.
 - **A guest is now only a guest.** Someone let in by a guest link used to count as one of your paired devices, for 30 days or more. Now their files ask first, and they're signed out one day after using the link, however often they visit. Each link also keeps its own time limit: a new link could get an older one's.
 - **Guests can be removed** in **This device**. Unused guest links can be canceled through the API for now (`DELETE /api/invites/<token>`).
 - Browsers let in by a guest link *before* this version still count as paired: they can't be told apart from your own. Setting a new PIN signs them out, until they're given it.

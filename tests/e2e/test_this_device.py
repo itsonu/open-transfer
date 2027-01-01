@@ -215,10 +215,6 @@ def test_text_first_keeps_the_chosen_device(devices: list[Server], page) -> None
     page.click("#send-bar-more")
     first = [t.strip() for t in menu.locator("button:visible").all_inner_texts()][:3]
     assert first == ["Text", "Folder", "Add files"]
-    # Fast is out of sight once the menu closes, so the bar says what it does.
-    page.locator("#send-fast").check()
-    page.keyboard.press("Escape")
-    expect(page.locator("#send-bar-to")).to_have_text("To Bravo · not encrypted")
 
 
 def test_escape_still_clears_a_selection(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]

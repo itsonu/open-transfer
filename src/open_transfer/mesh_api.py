@@ -718,7 +718,6 @@ def register(
             current,
             targets,
             data.get("files"),  # type: ignore[arg-type]
-            fast=current.is_owner and data.get("fast") is True,  # only this device's own owner
         )
         return jsonify({"job": mesh._job_view(job)}), 201
 
