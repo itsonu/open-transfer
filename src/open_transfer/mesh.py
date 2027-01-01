@@ -661,6 +661,8 @@ class Mesh:
                 res = conn.getresponse()
                 raw = res.read(2_000_000)
                 status = res.status
+            except http.client.HTTPException as exc:  # not HTTP: something else is there now
+                raise ConnectionError("The connection was lost.") from exc
             finally:
                 conn.close()
         try:
@@ -4261,7 +4263,7 @@ def _parse_address(address: str) -> tuple[str, int]:
         port = int(port_text) if port_text else 5000
     except ValueError:
         port = 0
-    if not host or not 1 <= port <= 65535 or any(c in host for c in " @[]"):
+    if not host or not 1 <= port <= 65535 or re.search(r"[\x00-\x20\x7f@\[\]]", host):
         raise MeshError(400, "bad_address", "Enter an address like 192.168.1.20:5000.")
     return host, port
 

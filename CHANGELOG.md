@@ -42,6 +42,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - Android: the bars above and below an open photo or video are dark too.
 - A browser's own sends say “Via” the app they go through, not “Direct”.
 - macOS: with `--no-window`, the sharing dialog closes when the app is ended.
+- **macOS: the app keeps its speed with its window hidden.** macOS slowed it down about 30 seconds after the window was hidden, even in the middle of a transfer, and on a busy Mac other devices waited for its answers.
+- **A send no longer says “offering” for good** when something other than Open Transfer answers at the device's address. It fails, and can be retried. Adding an address with a line break in it gets a clear message too.
 
 ### Removed
 - **Fast mode** (sending once without encryption). Between a phone and a computer on Wi‑Fi it was 9% faster one way and 17% the other, too little to give up encryption for. Every send between two apps of this version is encrypted. A Fast send from 4.1.0–4.1.2 still asks first.

@@ -18,11 +18,13 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from open_transfer import desktop, instance
+from open_transfer.config import Config
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -638,6 +640,27 @@ def test_a_window_in_the_background_is_not_reloaded() -> None:
         time.sleep(0.05)
     assert [c for c in fake.window.calls if c.startswith("load_url")]
     fake.user_closes_window()
+
+
+def test_macos_is_asked_not_to_slow_a_hidden_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """App Nap drops an app with a hidden window to the lowest priority, even mid-transfer."""
+    asked: list[int] = []
+
+    class Info:
+        def beginActivityWithOptions_reason_(self, options: int, reason: str) -> object:
+            asked.append(options)
+            return object()
+
+    process = SimpleNamespace(processInfo=Info)
+    monkeypatch.setitem(sys.modules, "Foundation", SimpleNamespace(NSProcessInfo=process))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    node = desktop._start_node(Config(storage_dir=tmp_path, port=0, discovery=False))
+    node.stop()
+    assert len(asked) == 1
+    assert asked[0] & 0x00FFFFFF
+    assert not asked[0] & 1 << 20  # the Mac itself may still sleep
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the macOS sharing dialog")

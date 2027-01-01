@@ -706,6 +706,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             background.spawn("--background", *[a for a in raw if a != "--no-window"])
 
 
+_activity: Any = None  # held for as long as the app runs: letting go ends it
+
+
+def _stay_awake() -> None:
+    """Ask macOS not to slow the app, even mid-transfer, once its window is hidden (App Nap)."""
+    global _activity
+    if sys.platform == "darwin":
+        with contextlib.suppress(Exception):  # no pyobjc: run from source without a window
+            process = importlib.import_module("Foundation").NSProcessInfo.processInfo()
+            # NSActivityUserInitiatedAllowingIdleSystemSleep: the Mac itself may still sleep.
+            _activity = process.beginActivityWithOptions_reason_(0x00EFFFFF, "Sharing files")
+
+
 def _start_node(config: Config) -> Node:
     from open_transfer.node import Node
 
@@ -720,6 +733,7 @@ def _start_node(config: Config) -> Node:
     except OSError as exc:
         node.stop()
         raise _StartError(f"Open Transfer couldn't start sharing: {exc}") from exc
+    _stay_awake()
     return node
 
 
