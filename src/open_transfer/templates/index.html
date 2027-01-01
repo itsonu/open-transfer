@@ -120,7 +120,7 @@
       </section>
 
       <!-- Main view -->
-      <div class="view" id="main-view" hidden>
+      <div class="view" id="main-view" data-show="all" hidden>
         <section class="nearby" id="nearby" data-in="send" aria-labelledby="nearby-title">
           <div class="notice" id="me-notice" role="status" hidden>
             <span id="me-notice-text"></span>
@@ -201,13 +201,19 @@
           <ul class="list card" id="watch-list" hidden></ul>
         </section>
 
-        <section class="transfers" id="activity" data-in="send recent" aria-label="Transfers" hidden>
-          <div class="section-head"><h2>Transfers</h2></div>
+        <div class="segmented" id="activity-show" data-in="recent" role="group" aria-label="Show">
+          <button type="button" data-show="all" aria-pressed="true">All</button>
+          <button type="button" data-show="received" aria-pressed="false">Received</button>
+          <button type="button" data-show="sent" aria-pressed="false">Sent</button>
+        </div>
+
+        <section class="transfers" id="activity" data-in="recent" aria-label="Now" hidden>
+          <div class="section-head"><h2>Now</h2></div>
           <ul class="list card jobs" id="job-list"></ul>
           <ul class="list card jobs" id="incoming-list"></ul>
         </section>
 
-        <section class="transfers" id="transfers" data-in="send recent" aria-label="Uploads" hidden>
+        <section class="transfers" id="transfers" data-in="recent" aria-label="Uploads" hidden>
           <div class="section-head">
             <h2>Sending</h2>
             <span class="section-meta" id="transfers-meta"></span>
@@ -281,6 +287,12 @@
           <div class="empty-icon" aria-hidden="true"><svg class="icon"><use href="#i-clip"/></svg></div>
           <h2>Pair a device first</h2>
           <p class="muted">Then what you copy here can be pasted there.</p>
+        </div>
+
+        <div class="empty card" id="recent-none" data-in="recent" hidden>
+          <div class="empty-icon" aria-hidden="true"><svg class="icon"><use href="#i-clock"/></svg></div>
+          <h2>Nothing yet</h2>
+          <p class="muted">Files you send and get show up here.</p>
         </div>
 
         <section class="library" id="library" data-in="recent" aria-labelledby="library-title">
@@ -371,6 +383,10 @@
 
   <!-- The dock: static/dock.js fills in the places that exist. -->
   <div class="dock-wrap" id="dock" hidden>
+    <button class="live-pill" id="live-pill" type="button" hidden>
+      <svg class="device-ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="ring-track" cx="32" cy="32" r="28"/><circle class="ring-value" cx="32" cy="32" r="28" pathLength="100"/></svg>
+      <span id="live-pill-text"></span><span id="live-pill-percent"></span>
+    </button>
     <nav class="dock" aria-label="Places" data-at="0" data-count="1"><span class="dock-mark" aria-hidden="true"></span></nav>
     <button class="dock-action" id="dock-clipboard" type="button" hidden>
       <svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>Clipboard</span>

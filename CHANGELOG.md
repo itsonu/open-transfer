@@ -14,6 +14,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **A tap opens a file instead of saving it again.** A photo, video, audio file, PDF or text opens right there, and videos and audio have a **Play** button. In the device's own window the row no longer offers to download a file that is already on that computer: it shows it in its folder. Saving is still one button away in a browser.
 - **A dock at the bottom, one place at a time: Send and Watch, with a Clipboard button beside them.** Files you have and past activity are behind the clock at the top. Back returns to the last place. While files wait to be sent, the send bar takes the dock's place. “Ready” is no longer shown while all is well.
 - **A simpler Send screen.** Your devices, one **Choose files** button, and the newest file that arrived. What was spread over each tile (star, quick send, pairing) is in its **…** menu; text and folders are in the **…** beside Choose files. Tapping a device only selects it: the send bar opens when something is waiting to be sent. A device you haven't paired says so; a paired one shows nothing extra.
+- **Activity has three lists: All, Received and Sent.** What is moving is on top, under **Now**; **Received** is your files, with search, sorting and the grid. While something moves, a small button over the dock says what and how far (“3 transfers 40%”), wherever you are, and opens it. A send to several devices is one row: “To 3 devices · 1 of 3 done”.
 - **This device**, behind the sliders at the top: its name, notifications, clipboard sync, start at login, and your paired devices and guests, each with **Remove**.
 - **A problem is one sentence with one button**, at the top of Send: this device can't be reached, or the connection to it is lost.
 - Back also closes sheets, the topmost first.
@@ -23,6 +24,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - Back closes a preview instead of leaving the page.
 
 ### Fixed
+- **When only some devices got it, a message says so** (“2 of 3 delivered”) with **Retry**, which asks only the ones that missed it. Before, only the row under Transfers showed it.
 - **A big file that takes more than ten minutes to reach another device is no longer canceled on the way.** The app counted from the moment the page had handed the file over, not from the last piece it sent.
 - **A big send survives a link that drops.** It says “Reconnecting…”, keeps trying for a minute and goes on from where it was. Before, it gave up after about 3 seconds, and a drop in the middle of a piece could end it at once with “The receiver hasn’t accepted yet”. The receiving device needs this version too.
 - **Much faster on Wi‑Fi that answers slowly.** Pieces of a big file go three at a time over connections that stay open, instead of one by one over a new one each; small files go three at a time too.

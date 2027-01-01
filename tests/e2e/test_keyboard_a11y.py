@@ -59,7 +59,7 @@ def test_page_passes_the_accessibility_audit(full_mac: Server, page) -> None:  #
     open_place(page, "send")
     tile(page, "Bravo").locator(".device-button").click()
     assert page.evaluate(AUDIT) == []
-    open_place(page, "recent")
+    open_place(page, "received")
     page.locator(".file-row").first.locator(".row-more").click()
     assert page.evaluate(AUDIT) == []
     page.keyboard.press("Escape")

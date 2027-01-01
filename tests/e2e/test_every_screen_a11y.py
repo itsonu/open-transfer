@@ -33,7 +33,7 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     other.goto(bravo.url)
     device = page.locator(".device", has_text="Bravo")
     device.wait_for()
-    open_place(page, "recent")
+    open_place(page, "received")
     page.locator(".file-row").first.wait_for()
     yield "the file list", "body"
     page.locator(".row-more").first.click()
@@ -55,6 +55,9 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     page.click("#send-go")
     other.locator("#incoming-dialog[open]").wait_for()
     yield "an offer to accept", "#incoming-dialog"  # measured on the other device's page
+    page.locator("#live-pill").wait_for()
+    yield "the pill", "#dock"
+    open_place(page, "recent")
     page.locator("#job-list .job").first.wait_for()
     yield "a transfer card", "#job-list"
     other.locator("#incoming-accept").click()
@@ -63,6 +66,7 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     page.click("#device-button")
     yield "this device", "#device-dialog"
     page.keyboard.press("Escape")
+    open_place(page, "send")
     page.click("#connect-button")
     yield "the add-device sheet", "#connect-dialog"
     page.locator("#connect-tabs [data-tab=enter]").click()
@@ -115,6 +119,7 @@ def test_the_keyboard_always_shows_where_it_is(browser, devices: list[Server]) -
     (alpha.root / "report.pdf").write_bytes(b"%PDF-1.4 " + b"x" * 3000)
     page = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
     page.goto(alpha.url + "/#recent")
+    open_place(page, "received")
     page.locator(".file-row").first.wait_for()
     missing: list[str] = []
 

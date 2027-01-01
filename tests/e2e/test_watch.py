@@ -86,6 +86,7 @@ def test_a_movie_on_one_app_plays_on_a_paired_one(  # type: ignore[no-untyped-de
     movie = mac.root / "movie.mp4"
     shutil.copy(films / "movie.mp4", movie)
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     second_page.goto(phone.url + "/#watch")
     code = page.evaluate(
         "fetch('/api/pair/open', {method: 'POST'}).then(r => r.json()).then(d => d.code)"
@@ -131,6 +132,7 @@ def test_a_received_video_plays_with_one_tap_and_is_never_downloaded_again(  # t
     downloads: list[object] = []
     page.on("download", lambda d: downloads.append(d))
     page.goto(here.url + "/#recent")
+    open_place(page, "received")
     page.locator("#file-list .row-title", has_text="movie.mp4").click()
     video = page.locator("#preview-stage video")
     plays_past(video, 0)
@@ -164,6 +166,7 @@ def share(page, name: str) -> None:  # type: ignore[no-untyped-def]
 
 def test_watch_streams_seeks_and_says_when_it_cant(mac: Server, page, second_page) -> None:  # type: ignore[no-untyped-def]
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     for name in ("film.mkv", "clip.mp4", "broken.mkv"):
         share(page, name)
 

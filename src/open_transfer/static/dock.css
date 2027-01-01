@@ -158,9 +158,63 @@ body[data-place="clipboard"] #main-view > [data-in]:not([data-in~="clipboard"]) 
   opacity: 0; /* on Recent or Clipboard: no place is current */
 }
 
+/* What's on its way, over the dock. A tap opens its rows. */
+.live-pill {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 28px);
+  height: 44px;
+  padding: 0 16px 0 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--dock-glass);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.16), 0 0 0 1px var(--separator);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+}
+
+.live-pill:active {
+  transform: translateX(-50%) scale(0.97);
+}
+
+.live-pill .device-ring {
+  position: static;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  stroke-width: 7;
+}
+
+#live-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#live-pill-percent {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+#live-pill-percent:empty {
+  display: none;
+}
+
 /* The page scrolls under the dock and ends above it. */
 body.has-dock .app {
   padding-bottom: calc(var(--dock-h) + 40px + env(safe-area-inset-bottom));
+}
+
+body.has-dock.has-pill .app {
+  padding-bottom: calc(var(--dock-h) + 94px + env(safe-area-inset-bottom));
 }
 
 /* Files waiting to be sent: the send bar takes the dock's place. */
@@ -254,7 +308,8 @@ main {
   max-width: calc(660px + 2 * var(--gutter));
 }
 
-body[data-place="send"] #main-view {
+body[data-place="send"] #main-view,
+body[data-place="recent"] #main-view {
   gap: 24px;
 }
 
@@ -367,6 +422,71 @@ body.is-first-run #send-section {
 #send-options .menu-item {
   width: 100%;
   min-height: 44px;
+}
+
+/* --------------------------------------------------------------- activity */
+
+/* All and Sent are the list of what happened; Received is the files themselves. */
+body[data-place="recent"] #main-view:not([data-show="received"]) > #library,
+body[data-place="recent"] #main-view[data-show="received"] > #history-section,
+body[data-place="recent"] #main-view[data-show="received"] > #recent-none {
+  display: none;
+}
+
+#activity-show {
+  align-self: center;
+  width: min(100%, 430px);
+  height: 40px;
+  margin: 0;
+  background: var(--fill);
+}
+
+#activity-show button {
+  flex: 1;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#activity-show button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+}
+
+@media (prefers-color-scheme: dark) {
+  #activity-show button[aria-pressed="true"] {
+    background: var(--mark); /* raised, so lighter than the track */
+  }
+}
+
+/* A count and one button: one line on a phone too. */
+body[data-place="recent"] #history-section .section-head {
+  flex-wrap: nowrap;
+}
+
+body[data-place="recent"] #history-section .section-tools {
+  width: auto;
+  margin-left: auto;
+}
+
+/* The top bar and the buttons above already say these. */
+body[data-place="recent"] #history-title,
+body[data-place="recent"] #library-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* It clears what was received too, so it's only where both are listed. */
+body[data-place="recent"] [data-show="sent"] #clear-history {
+  display: none;
 }
 
 /* ------------------------------------------------------------ this device */
@@ -501,6 +621,10 @@ body.is-first-run #send-section {
 @media (hover: none) and (pointer: coarse) {
   #device-shortcuts {
     display: none; /* no keyboard to press them on */
+  }
+
+  #activity-show {
+    height: 50px; /* 44px for a thumb, like the other segmented tabs */
   }
 }
 
@@ -640,6 +764,7 @@ body.is-first-run #send-section {
 
 /* Windows high contrast throws backgrounds away: draw the shape instead. */
 @media (forced-colors: active) {
+  .live-pill,
   .dock,
   .dock-action {
     border: 1px solid ButtonText;
@@ -663,6 +788,7 @@ body.is-first-run #send-section {
     background: Highlight;
   }
 
+  #activity-show button[aria-pressed="true"],
   .dock-item[aria-current] {
     outline: 2px solid Highlight;
     outline-offset: -4px;

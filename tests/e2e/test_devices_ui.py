@@ -69,7 +69,7 @@ def test_send_to_a_chosen_device_and_accept(
     expect(sent.locator(".row-sub")).to_have_text(
         re.compile(r"^300 KB · [^·]+ · [\d.]+ (KB|MB|GB)/s$")
     )
-    open_place(second_page, "recent")
+    open_place(second_page, "received")
     expect(second_page.locator(".file-row", has_text="Holiday photo.jpg")).to_be_visible(
         timeout=8000
     )
@@ -419,7 +419,7 @@ def test_send_a_link_and_open_it_on_the_other_device(
     expect(page.locator("#send-bar-files")).to_contain_text("Link example.com.txt")
     page.click("#send-go")
     second_page.click("#incoming-accept", timeout=10_000)
-    open_place(second_page, "recent")
+    open_place(second_page, "received")
     row = second_page.locator("#file-list .file-row", has_text="Link example.com")
     expect(row.locator(".row-text")).to_have_text("https://example.com/trip?id=42", timeout=10_000)
     expect(row.get_by_role("link", name="Open link")).to_have_attribute(

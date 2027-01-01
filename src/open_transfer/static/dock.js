@@ -10,9 +10,9 @@
 // yet says so (#watch-none, #clipboard-none). Shelf appears once its section exists:
 // put <section id="shelf-section" data-in="shelf"> in the template.
 
-import { $, h, icon, state } from "./lib.js";
+import { $, h, icon, ignoreTapsOn, state } from "./lib.js";
 import { leaving } from "./media.js";
-import { isDeviceMode } from "./nearby.js";
+import { isDeviceMode, moving } from "./nearby.js";
 
 const PLACES = [
   { id: "send", label: "Send", icon: "swap", section: "#nearby" },
@@ -70,6 +70,7 @@ function render() {
   const clipboard = owner || present(EXTRAS.clipboard.section);
   $("#watch-none").hidden = present("#watch-section");
   $("#clipboard-none").hidden = present("#clipboard-section");
+  $("#recent-none").hidden = ["#activity", "#transfers", "#history-section"].some(present);
   const hide = main.hidden || (shown.length < 2 && !clipboard);
   wrap.hidden = hide;
   document.body.classList.toggle("has-dock", !hide);
@@ -95,12 +96,40 @@ function render() {
   bar.dataset.at = at < 0 ? "none" : at;
   for (const el of bar.querySelectorAll(".dock-item")) mark(el, el.dataset.go === current());
   for (const [id, extra] of Object.entries(EXTRAS)) mark($(extra.button), id === current());
+  renderPill();
+}
+
+// What's on its way, wherever you are. Its rows are in Activity; on a visitor's page, in Send.
+const pill = $("#live-pill");
+const rowsAt = () => (state.info.owner ? "recent" : "send");
+
+function renderPill() {
+  const list = moving();
+  for (const t of state.transfers.values()) {
+    if (["uploading", "queued", "paused", "pausing"].includes(t.state)) list.push({ text: `Sending ${t.name}`, sent: t.loaded, total: t.size });
+  }
+  const hide = !list.length || current() === rowsAt();
+  if (hide && !pill.hidden) ignoreTapsOn(pill); // it may go just as you tap it
+  pill.hidden = hide;
+  document.body.classList.toggle("has-pill", !hide);
+  if (hide) return;
+  const sum = (key) => list.reduce((n, t) => n + t[key], 0);
+  const percent = sum("total") ? Math.floor((sum("sent") / sum("total")) * 100) : 0;
+  pill.style.setProperty("--pct", percent);
+  $("#live-pill-text").textContent = list.length === 1 ? list[0].text : `${list.length} transfers`;
+  $("#live-pill-percent").textContent = list.every((t) => t.waiting) ? "" : `${percent}%`;
 }
 
 const mark = (el, on) => (on ? el.setAttribute("aria-current", "page") : el.removeAttribute("aria-current"));
 
 // ------------------------------------------------------------------- wiring
 
+window.addEventListener("ot-moving", renderPill);
+pill.addEventListener("click", () => {
+  scrolled[rowsAt()] = 0; // what's moving is at the top
+  go(rowsAt());
+  $("#main").focus({ preventScroll: true }); // the pill is gone now
+});
 wrap.addEventListener("click", (event) => {
   const item = event.target.closest(".dock-item");
   if (!item || event.metaKey || event.ctrlKey) return;
@@ -129,7 +158,7 @@ document.addEventListener(
 
 // Sections appear and go as devices and files do; follow them.
 const watcher = new MutationObserver(render);
-for (const selector of ["#main-view", "#shelf-section", "#watch-section", "#clipboard-section"]) {
+for (const selector of ["#main-view", "#shelf-section", "#watch-section", "#clipboard-section", "#activity", "#transfers", "#history-section"]) {
   const el = $(selector);
   if (el) watcher.observe(el, { attributes: true, attributeFilter: ["hidden"] });
 }
@@ -142,6 +171,6 @@ new MutationObserver(() => {
 }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
 // A visitor's browser has only its own files: they stay with Send, on one page.
-if (!state.info.owner) for (const id of ["#library", "#history-section"]) $(id).dataset.in = "send";
+if (!state.info.owner) for (const id of ["#activity", "#transfers", "#library", "#history-section"]) $(id).dataset.in = "send";
 
 show(wanted());

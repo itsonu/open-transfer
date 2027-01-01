@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_devices_ui import tile
 from tests.e2e.test_ui import Server, _start, sync_api
 
@@ -69,6 +70,7 @@ def test_preview_steps_through_files_and_closes(mac: Server, page) -> None:  # t
         "Object.defineProperty(navigator, 'pdfViewerEnabled', { get: () => true })"
     )
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     row = page.locator(".file-row", has_text="beach.png")
     expect(row).to_be_visible(timeout=10_000)
     row.locator(".thumb").click()
@@ -99,6 +101,7 @@ def test_no_pdf_viewer_means_no_pdf_preview(mac: Server, page) -> None:  # type:
         "Object.defineProperty(navigator, 'pdfViewerEnabled', { get: () => false })"
     )
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     row = page.locator(".file-row", has_text="contract.pdf")
     expect(row).to_be_visible(timeout=10_000)
     row.locator(".row-more").click()
@@ -120,6 +123,7 @@ def test_no_pdf_viewer_means_no_pdf_preview(mac: Server, page) -> None:  # type:
 def test_preview_keeps_text_as_text(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
     (mac.root / "page.html").write_text("<img src=x onerror=alert(1)><b>bold</b>")
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     row = page.locator(".file-row", has_text="page.html")
     expect(row).to_be_visible(timeout=10_000)
     row.locator(".row-more").click()
@@ -134,6 +138,7 @@ def test_preview_keeps_text_as_text(mac: Server, page) -> None:  # type: ignore[
 
 def test_videos_get_a_frame_thumbnail(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     row = page.locator(".file-row", has_text="clip.mp4")
     expect(row).to_be_visible(timeout=10_000)
     video = row.locator(".thumb video")
@@ -147,6 +152,7 @@ def test_a_video_this_browser_cannot_play_gets_no_frame_thumbnail(mac: Server, p
     says no to .mov instead, so that is what stands in here."""
     (mac.root / "holiday.mov").write_bytes(b"\x00\x00\x00\x14ftypqt  " + b"\x00" * 64)
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     row = page.locator(".file-row", has_text="holiday.mov")
     expect(row).to_be_visible(timeout=10_000)
     assert page.evaluate("document.createElement('video').canPlayType('video/quicktime')") == ""
@@ -181,6 +187,7 @@ def test_staged_and_sent_images_show_thumbnails(
 
 def test_gallery_view_filters_sorts_and_remembers(mac: Server, page) -> None:  # type: ignore[no-untyped-def]
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     expect(page.locator(".file-row")).to_have_count(5, timeout=10_000)
     assert names(page)[0] == "clip.mp4"  # newest first
     page.click("#view-grid")
@@ -193,6 +200,7 @@ def test_gallery_view_filters_sorts_and_remembers(mac: Server, page) -> None:  #
     page.select_option("#library-filter", "document")
     assert names(page) == ["contract.pdf", "notes.txt"]
     page.reload()
+    open_place(page, "received")
     expect(page.locator(".file-row")).to_have_count(2, timeout=10_000)
     expect(page.locator("#file-list")).to_have_class(re.compile(r"\bis-grid\b"))
     expect(page.locator("#library-filter")).to_have_value("document")
@@ -213,6 +221,7 @@ def test_quick_actions_menu_by_mouse_and_keyboard(mac: Server, browser) -> None:
     page = context.new_page()
     try:
         page.goto(mac.url + "/#recent")
+        open_place(page, "received")
         row = page.locator(".file-row", has_text="notes.txt")
         expect(row).to_be_visible(timeout=10_000)
         more = row.locator(".row-more")
@@ -285,6 +294,7 @@ def test_the_android_app_shares_a_received_file_to_other_apps(mac: Server, page)
         " openFile() {}, shareFile(name) { window.__out.push(name); } };"
     )
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     row = page.locator(".file-row", has_text="notes.txt")
     expect(row).to_be_visible(timeout=10_000)
     row.locator(".row-more").click()
@@ -300,6 +310,7 @@ def test_received_text_and_links_read_in_the_list(mac: Server, page) -> None:  #
     (mac.root / "sneaky.txt").write_bytes(b"javascript:alert(1)")
     (mac.root / "long.txt").write_bytes(b"https://example.com/big\n" + b"x" * 8_000)
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
 
     trip = page.locator(".file-row", has_text="Link Trip plan.txt")
     expect(trip.locator(".row-text")).to_have_text("Trip plan")

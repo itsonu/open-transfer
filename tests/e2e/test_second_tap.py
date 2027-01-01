@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_devices_ui import tile
 from tests.e2e.test_dock import place
 from tests.e2e.test_ui import Server, sync_api
@@ -79,6 +80,7 @@ def test_a_tap_when_the_request_has_just_closed(  # type: ignore[no-untyped-def]
     )
     choose(page, devices, tmp_path / "a.txt")
     page.click("#send-go")
+    open_place(page, "recent")  # its Cancel button
     if closed_by == "accept":
         press_twice(second_page, "#incoming-accept", "#incoming-dialog", 60)
     else:

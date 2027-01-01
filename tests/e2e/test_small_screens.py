@@ -172,6 +172,7 @@ def test_the_file_name_wins_in_activity(browser, devices: list[Server], width: i
 def test_a_rows_buttons_stay_on_screen(browser, devices: list[Server], width: int) -> None:  # type: ignore[no-untyped-def]
     (devices[0].root / "A link to keep.txt").write_text("https://example.com/a")
     page = phone(browser, devices[0].url + "/#recent", width)
+    open_place(page, "received")
     row = page.locator(".file-row", has_text="A link to keep")
     expect(row.get_by_label("Open link in")).to_be_visible()
     more = row.locator(".row-more").bounding_box()
@@ -182,6 +183,7 @@ def test_a_rows_buttons_stay_on_screen(browser, devices: list[Server], width: in
 def test_an_ordinary_phone_keeps_a_videos_buttons(browser, devices: list[Server]) -> None:  # type: ignore[no-untyped-def]
     (devices[0].root / "Holiday in the mountains.mp4").write_bytes(b"0" * 999)
     page = phone(browser, devices[0].url + "/#recent", 360)
+    open_place(page, "received")
     row = page.locator(".file-row", has_text="Holiday")
     expect(row.locator(".row-actions > *:visible")).to_have_count(3)  # play, folder, more
     row.locator(".row-more").click()

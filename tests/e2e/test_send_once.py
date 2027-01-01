@@ -8,6 +8,7 @@ import time
 import pytest
 
 from open_transfer import network
+from tests.e2e.places import open_place
 from tests.e2e.test_devices_ui import PIXEL, _browser_page, tile
 from tests.e2e.test_ui import Server, sync_api
 
@@ -102,6 +103,7 @@ def test_retry_asks_once(devices: list[Server], page, second_page, trouble: str)
     second_page.goto(devices[1].url)
     page.click("#send-go")
     second_page.locator("#incoming-decline").click(timeout=10_000)
+    open_place(page, "recent")
     retry = page.get_by_role("button", name="Retry sending notes.txt").first
     expect(retry).to_be_visible(timeout=10_000)
     if trouble == "slow":
@@ -148,6 +150,7 @@ def test_old_news_does_not_end_a_new_send(
     if press == "/retry":
         button.click()
         second_page.locator("#incoming-decline").click(timeout=10_000)
+        open_place(page, "recent")
         button = page.get_by_role("button", name="Retry sending notes.txt").first
         expect(button).to_be_visible(timeout=10_000)
     page.evaluate(LATE_NEWS, press)

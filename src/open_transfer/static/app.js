@@ -4,7 +4,7 @@
 // lib.js has the helpers, nearby.js the devices, sending and pairing.
 
 import { $, addHistory, api, can, chunkLimits, copyText, formatBytes, forgetUpload, formatDuration, guessKind, h, icon, plural, pushSample, relativeTime, resumableId, setLockHandler, shouldChunk, sparklineSVG, stamp, state, toast, uploadParallel } from "./lib.js";
-import { initActivity } from "./activity.js";
+import { initActivity, showActivity } from "./activity.js";
 import { initClipboard, readClipboard } from "./clipboard.js";
 import { initDevice } from "./device.js";
 import { initSync } from "./sync.js";
@@ -526,7 +526,10 @@ function renderLatest(files) {
     if (kind) openPreview([file], 0, { urlFor, trigger: event.currentTarget, otherWay });
     else if (nativeApp()?.openFile) nativeApp().openFile(file.name);
     else if (state.info.local_open && file.kind !== "app") localAction(file, "open");
-    else location.hash = "recent"; // nothing here opens it: show it in the list
+    else {
+      showActivity("received"); // nothing here opens it: show it in the list
+      location.hash = "recent";
+    }
   };
   const label = kind === "video" || kind === "audio" ? "Play" : "Open";
   const row = h(
@@ -1017,6 +1020,7 @@ function renderTransfers() {
       ? `${failed} failed`
       : "";
   document.title = active ? `${Math.floor(total ? (sent / total) * 100 : 0)}% · Open Transfer` : "Open Transfer";
+  window.dispatchEvent(new Event("ot-moving"));
 }
 
 window.addEventListener("beforeunload", (event) => {
@@ -1302,7 +1306,14 @@ function setupShortcuts() {
         event.preventDefault();
         openSheet($("#shortcuts-dialog"));
       } else if (event.key === "/") {
-        const search = [$("#search"), $("#history-search"), $("#clip-search")].find((el) => el && el.offsetParent);
+        const find = () => [$("#search"), $("#history-search"), $("#clip-search")].find((el) => el && el.offsetParent);
+        let search = find();
+        // No history yet, or too few files for a search box: the other list has one.
+        for (const which of state.info.owner ? ["received", "all"] : []) {
+          if (search) break;
+          showActivity(which);
+          search = find();
+        }
         if (search) {
           event.preventDefault();
           search.focus();

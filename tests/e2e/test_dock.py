@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_devices_ui import tile
 from tests.e2e.test_ui import Server, server, sync_api  # noqa: F401 - a fixture
 
@@ -48,7 +49,7 @@ def test_places_and_the_back_button(devices: list[Server], page) -> None:  # typ
     expect(page.locator("#nearby")).to_be_hidden()
     expect(page.locator("#dock-clipboard")).to_have_attribute("aria-current", "page")
     page.locator("#recent-button").click()
-    expect(page.locator("#library")).to_be_visible()
+    expect(page.locator("#activity-show")).to_be_visible()
     page.go_back()  # Android's Back does this
     expect(page.locator("#clipboard-none")).to_be_visible()
     page.go_back()
@@ -58,6 +59,7 @@ def test_places_and_the_back_button(devices: list[Server], page) -> None:  # typ
 
 def test_an_address_opens_its_place(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
     page.goto(devices[0].url + "/#recent")
+    open_place(page, "received")
     expect(page.locator("#library")).to_be_visible(timeout=10_000)
     page.goto(devices[0].url + "/#nonsense")
     expect(page.locator("#nearby")).to_be_visible(timeout=10_000)
@@ -77,6 +79,7 @@ def test_the_dock_works_the_moment_a_preview_closes(devices: list[Server], page)
     must not undo where the dock was just asked to go."""
     (devices[0].root / "notes.txt").write_text("hi")
     page.goto(devices[0].url + "/#recent")
+    open_place(page, "received")
     page.locator("#file-list .row-title", has_text="notes.txt").click()
     expect(page.locator("#preview-dialog")).to_be_visible()
     page.evaluate(

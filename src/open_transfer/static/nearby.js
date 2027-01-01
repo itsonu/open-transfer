@@ -905,7 +905,7 @@ async function startSend(ids, files, { queued = false, id = sendId(ids, files) }
     renderDevices();
     renderSendBar();
     renderJobs();
-    toast(`Queued — it starts when one of the ${MAX_ACTIVE_SENDS} sends in progress is done`, { icon: "clock" });
+    toast(`Next — it starts when one of the ${MAX_ACTIVE_SENDS} sends in progress is done`, { icon: "clock" });
     return true;
   }
   mesh.starting += 1;
@@ -1128,6 +1128,13 @@ function finishJob(job, outcome) {
     if (state.info.owner) saveThumb(job.id, job.thumb);
     else addHistory({ name: title, size: bytes, direction: "send", status: "done", speed: secs ? bytes / secs : 0, samples: (job.samples || []).slice(-30), thumb: job.thumb || undefined });
     window.dispatchEvent(new CustomEvent("ot-history"));
+  } else if (failed.length) {
+    toast(done.length ? `${done.length} of ${targets.length} delivered` : failed[0].reason || `Couldn’t send to ${failed[0].name}`, {
+      tone: "error",
+      icon: "alert",
+      action: { label: "Retry", run: () => retryJob(job) },
+      duration: 6000,
+    });
   } else if (declined.length) {
     toast(declined.length === 1 ? `${declined[0].name} declined — retry to ask again` : `${declined.length} declined — retry to ask again`, {
       tone: "error",
@@ -1417,7 +1424,7 @@ function pathLabel(path, target) {
 
 const TARGET_TEXT = {
   offering: "Asking…",
-  waiting: "Waiting for them to accept…",
+  waiting: "Waiting for a yes",
   accepted: "Accepted",
   sending: "Receiving…",
   done: "Delivered",
@@ -1469,6 +1476,11 @@ function renderJobs() {
       headline = [`${formatBytes(done)} of ${formatBytes(view.total)}`, job.speed > 0 && `${formatBytes(job.speed)}/s`, eta].filter(Boolean).join(" · ");
     } else if (job.state === "running") headline = `${formatBytes(view.total)} · sending directly`;
     else headline = formatBytes(view.total);
+    if (view.targets.length > 1) {
+      const got = view.targets.filter((t) => effectiveTarget(job, t).state === "done").length;
+      const n = view.targets.length;
+      headline = jobActive(job) ? `To ${n} devices · ${got} of ${n} done · ${headline}` : `${got} of ${n} delivered · ${headline}`;
+    }
     const anyWaiting = view.targets.some((t) => t.state === "waiting" || t.state === "offering");
     const anyAccepted = view.targets.some((t) => t.state === "accepted");
     const retryable = view.targets.some((t) => RETRYABLE.has(t.state));
@@ -1573,7 +1585,7 @@ function renderJobs() {
           "div",
           { class: "row-main" },
           h("span", { class: "row-title", title }, title),
-          h("span", { class: "row-sub" }, `Queued · ${i + 1} of ${mesh.queue.length} · to ${to.length > 2 ? `${to.length} devices` : to.join(" and ")}`),
+          h("span", { class: "row-sub" }, `Next · ${i + 1} of ${mesh.queue.length} · to ${to.length > 2 ? `${to.length} devices` : to.join(" and ")}`),
         ),
         h(
           "div",
@@ -1592,6 +1604,34 @@ function renderJobs() {
   const sending = [...mesh.jobs.values()].filter(jobActive);
   if (sending.length && !document.title.startsWith("●")) document.title = "Sending · Open Transfer";
   else if (!sending.length && document.title === "Sending · Open Transfer") document.title = "Open Transfer";
+  window.dispatchEvent(new Event("ot-moving"));
+}
+
+/** Everything on its way, for the pill: what to call it when it's the only one, and how far it is. */
+export function moving() {
+  const list = [];
+  const to = (ids, name) => (ids.length === 1 ? name : plural(ids.length, "device"));
+  for (const job of mesh.jobs.values()) {
+    const view = jobActive(job) && serverJob(job.id);
+    if (!view) continue;
+    const targets = view.targets.map((t) => effectiveTarget(job, t)).filter((t) => t.state === "done" || ACTIVE.has(t.state));
+    const waiting = targets.every((t) => t.state === "offering" || t.state === "waiting");
+    const who = to(view.targets, view.targets[0]?.name);
+    list.push({
+      text: job.paused ? "Paused" : waiting ? `Waiting for ${who}` : `Sending to ${who}`,
+      sent: targets.reduce((n, t) => n + (t.state === "done" ? view.total : Math.min(t.sent, view.total)), 0),
+      total: view.total * targets.length,
+      waiting,
+    });
+  }
+  for (const q of mesh.queue) {
+    const size = q.files.reduce((n, f) => n + f.size, 0);
+    list.push({ text: `Next: ${to(q.ids, deviceName(q.ids[0]))}`, sent: 0, total: size * q.ids.length, waiting: true });
+  }
+  for (const s of mesh.data?.incoming || []) {
+    if (s.state === "accepted" || s.state === "receiving") list.push({ text: `From ${s.from.name}`, sent: s.received, total: s.total, waiting: !s.received });
+  }
+  return list;
 }
 
 window.addEventListener("beforeunload", (event) => {

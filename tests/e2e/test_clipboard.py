@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_ui import Server, _start, sync_api
 from tests.test_clipboard import SENSITIVE_CASES
 
@@ -121,6 +122,7 @@ def test_pasting_something_private_asks_first(mac: Server, page) -> None:  # typ
 def test_copy_shortcut_on_a_file(mac: Server, clip_page) -> None:  # type: ignore[no-untyped-def]
     page = clip_page
     page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     notes = page.locator(".file-row", has_text="notes.txt")
     expect(notes).to_be_visible(timeout=10_000)
     notes.locator(".row-title").focus()

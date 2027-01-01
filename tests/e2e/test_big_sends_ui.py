@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_devices_ui import tile
 from tests.e2e.test_ui import Server, sync_api
 
@@ -54,6 +55,7 @@ def offer(page, second_page, devices: list[Server], paths: list[Path]) -> None: 
     tile(page, "Bravo").locator(".device-button").click(timeout=10_000)
     page.set_input_files("#file-input", [str(p) for p in paths])
     page.click("#send-go")
+    open_place(page, "recent")
     second_page.click("#incoming-accept", timeout=10_000)
 
 

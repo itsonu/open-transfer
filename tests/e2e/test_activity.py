@@ -60,7 +60,9 @@ def test_activity_by_day_with_search_and_filters(
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("plan.txt")
     page.select_option("#history-device", value="")
-    page.select_option("#history-direction", "received")
+    open_place(page, "sent")
+    expect(rows).to_have_count(2)
+    page.fill("#history-search", "no such thing")
     expect(rows).to_have_count(0)
     expect(page.locator("#history-empty")).to_be_visible()
 
@@ -85,10 +87,11 @@ def test_new_sends_wait_their_turn(
         path.write_text(str(i))
         send_file(page, "Bravo", path)
     # Two at a time: 3 and 4 wait.
+    open_place(page, "recent")
     queued = page.locator(".job.is-queued")
     expect(queued).to_have_count(2)
     expect(queued.nth(0)).to_contain_text("file-3.txt")
-    expect(queued.nth(0)).to_contain_text("Queued")
+    expect(queued.nth(0)).to_contain_text("Next")
     queued.nth(1).get_by_role("button", name=re.compile("Move .* up")).click()
     expect(queued.nth(0)).to_contain_text("file-4.txt")
     queued.nth(1).get_by_role("button", name=re.compile("Remove .* from the queue")).click()
@@ -249,7 +252,7 @@ def test_activity_says_who_didnt_get_it_and_why(tmp_path: Path, page) -> None:  
     try:
         page.goto(server.url + "/#recent")
         row = page.locator(".history-row", has_text="2 files")
-        expect(row.locator(".history-dir")).to_have_text("Partly sent")
+        expect(row.locator(".history-dir")).to_have_text("1 of 3 delivered")
         expect(row.locator(".history-names")).to_have_text("Sunset.png, Boarding pass.pdf")
         page.fill("#history-search", "boarding")  # a file inside it finds it
         expect(page.locator(".history-row")).to_have_count(1)
