@@ -66,6 +66,27 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     page.click("#device-button")
     yield "this device", "#device-dialog"
     page.keyboard.press("Escape")
+    open_place(page, "shelf")
+    page.locator("#shelf-section").wait_for()
+    yield "an empty Shelf", "body"
+    code = page.evaluate("fetch('/api/pair/open', {method: 'POST'}).then(r => r.json())")["code"]
+    other.evaluate(
+        "(body) => fetch('/api/pair', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+        " body: JSON.stringify(body)})",
+        {"code": code, "address": alpha.url.removeprefix("http://")},
+    )
+    page.evaluate(
+        "fetch('/api/shelf', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+        " body: JSON.stringify({name: 'report.pdf'})})"
+    )
+    page.locator("#shelf-mine .row").click()
+    yield "who can open a Shelf file", "#shelf-dialog"
+    page.locator("#shelf-devices input").check()
+    page.keyboard.press("Escape")
+    yield "my Shelf", "body"
+    open_place(other, "shelf")
+    other.locator("#shelf-theirs .row").wait_for()
+    yield "a file on another device", "body"
     open_place(page, "send")
     page.click("#connect-button")
     yield "the add-device sheet", "#connect-dialog"
@@ -80,7 +101,8 @@ def screens(browser, devices: list[Server], scheme: str, **context):  # type: ig
     steps = walk(mine.new_page(), theirs.new_page(), alpha, bravo)
     for label, sel in steps:
         # the offer is on the other device's page, the rest on the first
-        screen = (theirs if label == "an offer to accept" else mine).pages[0]
+        there = label in ("an offer to accept", "a file on another device")
+        screen = (theirs if there else mine).pages[0]
         screen.evaluate(  # let dialogs finish growing in, or they measure a little small
             "Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().iterations < Infinity).map((a) => a.finished.catch(() => 0)))"
         )

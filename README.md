@@ -192,6 +192,7 @@ Any device can send to any other — there's no host or server role. A phone wit
 - Clear states everywhere: looking-for-devices radar, waiting / accepted / sending / delivered per device, reconnecting indicator, errors with reasons
 - Preview photos, videos, audio, PDFs and text in the app; a grid view with filters; a ⋯ menu per file (copy, share, open, show in folder)
 - **Watch a video on another device without sending it**: under **Watch**, **Share a video…** picks any video on this device; play it here first, then **Share to watch**. It appears by itself on your paired devices, where one tap plays it (end-to-end encrypted), and in browsers that open this device's address. They can jump around in it; the file is never copied and nothing else in the folder is visible. Sharing ends when you stop it or quit the app.
+- **Open a file on your other devices without sending it**: under **Shelf**, **Add** any file and choose which paired devices can open it. They find it under **From my devices**, where one tap plays or opens it (end-to-end encrypted). The file stays where it is, and you can take it back at any time.
 - Before sending, **Preview** shows the chosen photos and videos full screen
 - Every file checked with SHA-256 between apps; choose to keep both, skip or replace files you already have; notifications in the background
 - Activity: searchable history of what was sent and received, grouped by day; a send queue; connection quality per device

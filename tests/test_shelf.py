@@ -7,6 +7,8 @@ import contextlib
 import http.client
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 import tracemalloc
@@ -16,12 +18,13 @@ from typing import Any
 
 import pytest
 
-from open_transfer import picker
+from open_transfer import android, picker, shelf
 from open_transfer.node import Node
 from tests.conftest import AppFactory, NodeFactory, Tap
 from tests.test_guests import guest
 from tests.test_mesh import connect, owner, wait_for
 from tests.test_moves import pair
+from tests.test_sync_api import sync_on
 from tests.test_watch import play, setup
 
 P2P = "/api/p2p/v1/shelf"
@@ -55,8 +58,8 @@ def first(node: Node) -> dict[str, Any]:
 
 
 def allow(node: Node, item: str, *devices: Node) -> int:
-    body = {"devices": [d.mesh.id for d in devices]}
-    return owner(node)("PUT", f"/api/shelf/{item}/devices", body)[0]
+    body = {"files": [item], "devices": [d.mesh.id for d in devices]}
+    return owner(node)("PUT", "/api/shelf/devices", body)[0]
 
 
 def ask(viewer: Node, holder: Node, **what: Any) -> bytes:
@@ -200,7 +203,7 @@ OWNERS_ONLY = [
     ("GET", "/api/shelf"),
     ("POST", "/api/shelf"),
     ("POST", "/api/shelf/pick"),
-    ("PUT", "/api/shelf/{item}/devices"),
+    ("PUT", "/api/shelf/devices"),
     ("DELETE", "/api/shelf/{item}"),
     ("GET", "/api/shelf/{item}"),
     ("GET", "/api/shelf/from/{device}/{item}"),
@@ -323,6 +326,43 @@ def test_a_new_key_for_a_live_pairing_needs_a_new_choice(make_node: NodeFactory)
     assert play(owner(phone), first(phone)["url"])[:2] == (200, b"x" * 1000)
 
 
+def test_a_device_joining_the_network_leaves_access_as_it_is(make_node: NodeFactory) -> None:
+    mac, phone, tablet = make_node("Mac"), make_node("Phone"), make_node("Tablet")
+    for node in (mac, phone, tablet):
+        sync_on(node)
+    pair(mac, phone)
+    put(mac, b"x" * 1000, phone)
+    first(phone)
+    pair(tablet, phone)  # the phone introduces it to the Mac
+    wait_for(lambda: tablet.mesh.trust.get(mac.mesh.id) and mac.mesh.trust.get(tablet.mesh.id))
+    for on in (False, True):
+        assert owner(phone)("PUT", "/api/sync/policy", {"enabled": on})[0] == 200
+    time.sleep(0.5)
+    assert mine(mac)[0]["allowed"] == [phone.mesh.id]
+    assert nearby(tablet) == []
+
+
+def test_an_asleep_devices_files_stay_listed_and_open_when_it_wakes(
+    make_node: NodeFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mac, phone = make_node("Mac"), make_node("Phone")
+    pair(mac, phone)
+    put(mac, b"x" * 1000, phone)
+    found = first(phone)
+    assert found["asleep"] is False
+    here = type(phone.mesh._peers[mac.mesh.id]).online
+    there = lambda p: p.id != mac.mesh.id and here.fget(p)  # noqa: E731
+    monkeypatch.setattr(type(phone.mesh._peers[mac.mesh.id]), "online", property(there))
+    (asleep,) = nearby(phone)
+    assert asleep == {**found, "asleep": True}
+    status, body, _ = play(owner(phone), found["url"])
+    answer = json.loads(body)["error"]
+    assert (status, answer["code"], answer["message"]) == (503, "asleep", "Mac is asleep.")
+    assert play(owner(phone), f"/api/shelf/from/{mac.mesh.id}/{'x' * 16}")[0] == 404
+    monkeypatch.undo()
+    assert play(owner(phone), found["url"])[:2] == (200, b"x" * 1000)
+
+
 def test_one_device_leaving_doesnt_stop_the_other(make_node: NodeFactory) -> None:
     mac, phone, tablet = three(make_node)
     put(mac, bytes(BIG), phone, tablet)
@@ -422,22 +462,35 @@ def test_a_file_from_anywhere_is_for_nobody_until_devices_are_chosen(
     monkeypatch.setattr(picker, "available", lambda: False)
     assert here("POST", "/api/shelf/pick")[0] == 501
     monkeypatch.setattr(picker, "available", lambda: True)
-    monkeypatch.setattr(picker, "pick_file", lambda: None)
+    monkeypatch.setattr(picker, "pick_files", list)
     assert here("POST", "/api/shelf/pick")[1] == {"canceled": True}
-    monkeypatch.setattr(picker, "pick_file", lambda: path.parent)
-    assert here("POST", "/api/shelf/pick")[0] == 400  # a folder
-    monkeypatch.setattr(picker, "pick_file", lambda: path)
-    status, picked = here("POST", "/api/shelf/pick")
-    assert (status, picked["allowed"]) == (201, [])
-    assert str(path.parent) not in json.dumps(picked)
+    monkeypatch.setattr(picker, "pick_files", lambda: [path, path.parent])
+    assert here("POST", "/api/shelf/pick")[0] == 400  # one is a folder
+    assert mine(mac) == []
+    other = path.with_name("notes.txt")
+    other.write_bytes(b"notes")
+    monkeypatch.setattr(picker, "pick_files", lambda: [path, other])
+    status, answer = here("POST", "/api/shelf/pick")
+    picked = answer["files"][0]
+    assert (status, [f["name"] for f in answer["files"]]) == (201, ["plan.pdf", "notes.txt"])
+    assert [(f["allowed"], f["new"]) for f in answer["files"]] == [([], True)] * 2
+    assert str(path.parent) not in json.dumps(answer)
     time.sleep(0.5)
     assert nearby(phone) == []
     assert allow(mac, picked["id"], phone) == 200
     assert play(owner(phone), first(phone)["url"])[1] == b"%PDF plan"
     # Choosing it again keeps the one entry, and who can open it.
-    status, again = here("POST", "/api/shelf/pick")
+    again = here("POST", "/api/shelf/pick")[1]["files"][0]
     assert (again["id"], again["allowed"]) == (picked["id"], [phone.mesh.id])
-    assert len(mine(mac)) == 1
+    assert again["new"] is False  # so closing the sheet doesn't take it off
+    assert len(mine(mac)) == 2
+    # Several get their devices in one go, or none do.
+    both = [f["id"] for f in mine(mac)]
+    body = {"files": [*both, "x" * 16], "devices": []}
+    assert here("PUT", "/api/shelf/devices", body)[0] == 404
+    assert mine(mac)[0]["allowed"] == [phone.mesh.id]
+    assert here("PUT", "/api/shelf/devices", {**body, "files": both})[0] == 200
+    assert [f["allowed"] for f in mine(mac)] == [[], []]
 
 
 @pytest.mark.parametrize("name", ["page.html", "drawing.svg"])
@@ -460,9 +513,10 @@ def test_bad_requests_are_refused(make_node: NodeFactory) -> None:
     here = owner(mac)
     assert here("POST", "/api/shelf", {"name": "../../etc/hosts"})[0] == 404
     assert here("POST", "/api/shelf", {"name": "film.mp4", "devices": "all"})[0] == 400
-    assert here("PUT", f"/api/shelf/{item}/devices", {"devices": [1]})[0] == 400
-    assert here("PUT", f"/api/shelf/{item}/devices", {})[0] == 400
-    assert here("PUT", "/api/shelf/nothing-here/devices", {"devices": []})[0] == 404
+    for bad in ({"files": [item], "devices": [1]}, {"files": [item]}, {"devices": []}):
+        assert here("PUT", "/api/shelf/devices", bad)[0] == 400, bad
+    assert here("PUT", "/api/shelf/devices", {"files": [[]], "devices": []})[0] == 400
+    assert here("PUT", "/api/shelf/devices", {"files": ["nothing-here"], "devices": []})[0] == 404
     assert here("POST", "/api/shelf", {"name": "film.mp4"})[0] == 201  # there already
     assert here("POST", P2P, {"enc": "x" * 70_000})[0] == 413  # not even read
     assert mine(mac)[0]["allowed"] == [phone.mesh.id]  # none of that changed anything
@@ -514,3 +568,103 @@ def test_the_picker_offers_every_kind_of_file() -> None:
         assert "ideo" in video
         assert "ideo" not in any_file
         assert "movie" not in any_file
+
+
+def test_several_files_can_be_chosen(monkeypatch: pytest.MonkeyPatch) -> None:
+    for platform in ("darwin", "win32"):
+        assert "ulti" in " ".join(picker.command(platform, video=False) or [])
+        assert "ulti" not in " ".join(picker.command(platform) or [])
+    done = subprocess.CompletedProcess([], 0, stdout="/a/one.txt\n/a/two words.txt\n")
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: done)
+    assert picker.pick_files("darwin") == [Path("/a/one.txt"), Path("/a/two words.txt")]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs osacompile")
+def test_the_macs_dialog_script_is_valid(tmp_path: Path) -> None:
+    for video in (True, False):
+        script = (picker.command("darwin", video=video) or [])[-1]
+        out = str(tmp_path / "ask.scpt")
+        subprocess.run(
+            ["/usr/bin/osacompile", "-e", script, "-o", out], check=True
+        )  # only checks it
+
+
+# ------------------------------------------------------ files Android gives us
+
+
+class AndroidFiles:
+    """What PythonEvents.kt does: opens an address while the app may, and lets go of it."""
+
+    def __init__(self, root: Path) -> None:
+        self.root, self.forgotten = root, []  # type: ignore[var-annotated]
+
+    def openFile(self, uri: str) -> int:
+        path = self.root / uri.rsplit("/", 1)[1]
+        return os.open(path, os.O_RDONLY) if path.exists() else -1
+
+    def forgetFile(self, uri: str) -> None:
+        self.forgotten.append(uri)
+
+
+@pytest.mark.skipif(not hasattr(os, "pread"), reason="Android only (a file descriptor)")
+def test_a_file_from_androids_picker_stays_on_the_shelf(
+    make_node: NodeFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gallery = tmp_path / "gallery"
+    gallery.mkdir()
+    film = os.urandom(700_000)
+    (gallery / "42").write_bytes(film)
+    files = AndroidFiles(gallery)
+    monkeypatch.setattr(shelf, "android_files", files)
+    phone, mac = make_node("Phone"), make_node("Mac")
+    pair(phone, mac)
+    monkeypatch.setattr(android, "_node", phone)
+    uri = "content://media/external/42"
+    chosen = json.dumps([{"uri": uri, "name": "VID_0001.mp4"}])
+    answer = json.loads(android.shelf_pick(chosen))
+    (item,) = answer["files"]
+    assert (item["name"], item["size"], item["new"]) == ("VID_0001.mp4", 700_000, True)
+    assert "content:" not in json.dumps(answer) + json.dumps(mine(phone))
+    assert json.loads(android.shelf_pick(chosen))["files"][0]["new"] is False  # the one entry
+    assert play(owner(phone), item["url"], "bytes=5-9")[:2] == (206, film[5:10])
+    assert play(owner(phone), item["url"] + "?save=1")[1] == film
+
+    allow(phone, item["id"], mac)
+    found = first(mac)
+    assert play(owner(mac), found["url"])[1] == film
+    assert play(owner(mac), found["url"], "bytes=699990-")[:2] == (206, film[-10:])
+    assert "content:" not in json.dumps(nearby(mac))
+
+    phone.stop()  # the list survives a restart, and so does the address
+    monkeypatch.setattr(android, "_node", phone := make_node("Phone"))
+    assert [f["allowed"] for f in mine(phone)] == [[mac.mesh.id]]
+    assert play(owner(phone), item["url"])[1] == film
+
+    assert mine(phone)[0]["missing"] is False
+    (gallery / "42").rename(gallery / "gone")  # deleted, or Android took the permission back
+    assert play(owner(phone), item["url"])[0] == 404  # a read looks, whatever the list said
+    wait_for(lambda: mine(phone)[0]["missing"], timeout=8)
+    assert files.forgotten == []
+    assert owner(phone)("DELETE", f"/api/shelf/{item['id']}")[0] == 200
+    assert files.forgotten == [uri]
+
+
+@pytest.mark.skipif(not hasattr(os, "pread"), reason="Android only (a file descriptor)")
+def test_what_android_cant_keep_open_stays_off_the_shelf(
+    make_node: NodeFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "1").write_bytes(b"here")
+    os.mkfifo(tmp_path / "2")  # a file in the cloud comes as a pipe
+    threading.Thread(target=lambda: (tmp_path / "2").open("wb").close(), daemon=True).start()
+    files = AndroidFiles(tmp_path)
+    monkeypatch.setattr(shelf, "android_files", files)
+    phone = make_node("Phone")
+    monkeypatch.setattr(android, "_node", phone)
+    chosen = [{"uri": f"content://x/{i}", "name": f"{i}.txt"} for i in (1, 2, 3)]
+    answer = json.loads(android.shelf_pick(json.dumps(chosen)))
+    assert [f["name"] for f in answer["files"]] == ["1.txt"]
+    assert answer["error"]
+    assert files.forgotten == ["content://x/2", "content://x/3"]
+    assert [f["name"] for f in mine(phone)] == ["1.txt"]
+    monkeypatch.setattr(android, "_node", None)
+    assert json.loads(android.shelf_pick("[]")) == {"error": "stopped"}

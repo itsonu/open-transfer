@@ -144,7 +144,7 @@ Reuse the existing class where one is named.
 
 How it works: each section in the template has `data-in="send"` (or `watch`, `recent`, `clipboard`). `dock.js` shows one place at a time from the address (`#send`, `#watch`…). It doesn't move or rebuild anything, so the other modules don't know about it.
 
-**To add Shelf:** put `<section id="shelf-section" data-in="shelf">` in the template. The tab appears by itself. Until then the dock has two places. A place with nothing in it stays in the dock and says so (`#watch-none`, `#clipboard-none`).
+A visitor's dock has two places: Shelf is for the device's owner. A place with nothing in it stays in the dock and says so (`#watch-none`, `#clipboard-none`).
 
 ### New icons
 
@@ -190,7 +190,7 @@ Places have addresses, so **Android's Back button works**: `MainActivity.kt` alr
 - **After files are chosen** (picker, drop, paste or Android share): the existing `#send-bar` **replaces the dock** until you send or clear. Show the files, "To …", and **Send**. Preview, Folder and Text go behind one "…" button there.
 - **No devices:** one card, "Add your first device", one button. Keep the "Not seeing a device?" help.
 
-### Shelf *(needs backend, section 10)*
+### Shelf
 - **My Shelf:** files from this device. The detail line says who can see each one: "Pixel 8 and Galaxy Tab S9", "On Watch", or "Open on 2 devices" while in use. Button: **Add**.
 - **From my devices:** grouped by device name. One button per file: Play or Open.
 - **Adding a file:** choose the file, then the devices. Suggest the last choice. No device is added silently.
@@ -291,6 +291,7 @@ Unpaired devices only, one at a time. Decline and Accept. "Accept all 2" when mo
 | “Reconnecting…” | Send: the device's detail line and the transfer's row, while a big send waits for a lost link (up to a minute) |
 | Slow connection warning, Everyone nearby | Send, only when they matter |
 | `#send-text`, `#send-folder` | A small round "…" beside Choose files: Text, then Folder. Screen readers: "More ways to send". The send bar's "…" has the same two first, then its own options. In the Android app, Folder opens Android's own folder picker; an app too old to have one hides it |
+| A received file's "…" menu | Has **Put on Shelf…**, which asks which devices can open it |
 | Tapping a device | Only selects it. The send bar opens when files, a folder or text are waiting. Selected devices stay selected when Text or Folder is chosen |
 
 If something on screen isn't in this table, **stop and ask**. Don't drop it.
@@ -303,7 +304,6 @@ Don't show these until they work.
 
 | Feature | State at `4fc43d6` |
 |---|---|
-| **Shelf** (share with chosen paired devices, open in place) | No code. Needs an API, per-device permission and range reads. |
 | **Shelf in Android's file picker** | No `DocumentsProvider`. |
 | **"Post or share…"** for a Shelf file | Needs Android's share intent with a readable file address. |
 | **One Watch address for all devices** | `watching` in `app.py` holds only this device's videos. |

@@ -159,6 +159,19 @@ For the device's owner, `/api/state` also has `keys` (`{"store", "protected", "l
 | `GET /api/watch/<id>` | anyone | The video, with `Range` support. `?save=1` (here and below) sends it as a file to keep, under its own name |
 | `GET /api/watch/from/<device>/<id>` | owner | A paired device's video, fetched part by part as it plays, with `Range` support |
 
+### Shelf
+
+Owner only. Devices are paired devices' ids; each one can open only what it was chosen for.
+
+| Endpoint | What |
+| -------- | ---- |
+| `GET /api/shelf` | `{files, nearby, devices}`: mine (`allowed`, `open` = devices reading it now, `missing`), what other devices let me open (`from`, `asleep`), and every paired device |
+| `POST /api/shelf` `{name, devices}` | Put a received file on the Shelf → `201` the file |
+| `POST /api/shelf/pick` | Choose files in the system's dialog → `201 {files}`, for nobody yet (`new`: it wasn't there before), or `{canceled: true}` |
+| `PUT /api/shelf/devices` `{files, devices}` | Change who can open these files |
+| `DELETE /api/shelf/<id>` | Take it off. The file itself isn't touched |
+| `GET /api/shelf/<id>` · `GET /api/shelf/from/<device>/<id>?v=<version>` | My own file · another device's, fetched as it's read. Both with `Range` support and `?save=1`. `503 asleep` while that device is asleep |
+
 ### Clipboard sync ([Trusted Sync Network](sync.md))
 
 | Endpoint | Who | What |

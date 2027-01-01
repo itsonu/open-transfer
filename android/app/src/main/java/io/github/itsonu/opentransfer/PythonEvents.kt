@@ -1,14 +1,17 @@
 package io.github.itsonu.opentransfer
 
 import android.content.Context
+import android.content.Intent
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.util.Log
 import org.json.JSONObject
 
 /**
  * Passed to `open_transfer.android.start()`; Python calls [onEvent] (on its own threads)
- * with `"offer"`, `"offer_over"`, `"received"` and `"clipboard"` events. Must stay a public class with a
- * public method so Chaquopy can call it by reflection.
+ * with `"offer"`, `"offer_over"`, `"received"` and `"clipboard"` events, and opens the files on
+ * the Shelf with [openFile]. Must stay a public class with public methods so Chaquopy can call
+ * them by reflection.
  */
 class PythonEvents(context: Context) {
     private val app: Context = context.applicationContext
@@ -31,6 +34,26 @@ class PythonEvents(context: Context) {
             }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't handle the '$name' event", e)
+        }
+    }
+
+    /** A new descriptor for a file on the Shelf (Python closes it), or -1: gone, or no access any more. */
+    fun openFile(uri: String): Int =
+        try {
+            app.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.detachFd() ?: -1
+        } catch (e: Exception) {
+            -1
+        }
+
+    /** It's off the Shelf. Android keeps an app's newest 512 permissions (128 on Android 10). */
+    fun forgetFile(uri: String) {
+        try {
+            app.contentResolver.releasePersistableUriPermission(
+                Uri.parse(uri),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (e: SecurityException) {
+            Log.i(LOG_TAG, "No permission to give back")
         }
     }
 

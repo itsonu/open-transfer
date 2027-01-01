@@ -21,13 +21,13 @@ kind of file, a list of allowed devices for each file, and a list that survives 
 
 | Request | Does |
 |---|---|
-| `GET /api/shelf` | `files`: mine, with `allowed`, `open` (devices reading it now) and `missing`. `nearby`: other devices' files that I may open, with `from` |
+| `GET /api/shelf` | `files`: mine, with `allowed`, `open` (devices reading it now) and `missing`. `nearby`: other devices' files that I may open, with `from` and `asleep`. `devices`: every paired device, to choose from |
 | `POST /api/shelf` `{name, devices}` | Puts a received file on the Shelf |
-| `POST /api/shelf/pick` | Opens the system file dialog. The file is on the Shelf for nobody until devices are chosen |
-| `PUT /api/shelf/<id>/devices` `{devices}` | Changes who can open it. Only paired devices are accepted |
+| `POST /api/shelf/pick` | Opens the system file dialog, for one or more files. Answers `{files}`, each with `new`, or `{canceled: true}`. They are on the Shelf for nobody until devices are chosen |
+| `PUT /api/shelf/devices` `{files, devices}` | Changes who can open these files. Only paired devices are accepted |
 | `DELETE /api/shelf/<id>` | Takes it off. The file itself is not touched |
 | `GET /api/shelf/<id>` | Opens my own file |
-| `GET /api/shelf/from/<device>/<id>?v=<version>` | Opens another device's file, with ranges. `&save=1` keeps a copy. The list gives this address |
+| `GET /api/shelf/from/<device>/<id>?v=<version>` | Opens another device's file, with ranges. `&save=1` keeps a copy. The list gives this address. `503 asleep` while that device is asleep |
 
 **Between apps:** one address, `POST /api/p2p/v1/shelf`, signed with the pair key. The sealed
 request is empty for "my list", or `{id, version, start, stop}` for part of a file.

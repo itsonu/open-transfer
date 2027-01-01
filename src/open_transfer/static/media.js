@@ -68,17 +68,18 @@ export function videoThumb(url, file) {
 
 // -------------------------------------------------------------- preview
 
-const preview = { files: [], index: 0, urlFor: null, trigger: null, controller: null, otherWay: null, start: false };
+const preview = { files: [], index: 0, urlFor: null, trigger: null, controller: null, otherWay: null, paused: null, start: false };
 
 /**
  * Show ``files[index]`` full screen. ``urlFor(file, inline)`` gives its URL;
  * ← and → step through ``files`` (wrapping); Esc or Back closes. A video or audio file
  * starts playing. ``otherWay(file)`` is offered when this browser can't play it:
- * ``{ label, icon, run }`` or null (then: save it).
+ * ``{ label, icon, run }`` or null (then: save it). ``paused(file)`` says why a file that
+ * is read from another device can't be read right now: it's shown until that's over.
  */
-export function openPreview(files, index, { urlFor, trigger = document.activeElement, otherWay = () => null } = {}) {
+export function openPreview(files, index, { urlFor, trigger = document.activeElement, otherWay = () => null, paused = null } = {}) {
   if (!files.length) return;
-  Object.assign(preview, { files, index, urlFor, trigger, otherWay, start: true });
+  Object.assign(preview, { files, index, urlFor, trigger, otherWay, paused, start: true });
   const dialog = $("#preview-dialog");
   showPreview();
   openSheet(dialog);
@@ -145,9 +146,58 @@ function playable(video, file, saveHref) {
       ),
     );
   };
-  video.addEventListener("error", cant);
+  if (preview.paused) carriesOn(video, file, cant);
+  else video.addEventListener("error", cant);
   video.addEventListener("loadedmetadata", () => video.videoWidth || cant());
   return video;
+}
+
+/** ``media`` plays from another device: when that one stops answering it waits, then goes on. */
+function carriesOn(media, file, cant) {
+  const { paused } = preview;
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  let at = 0; // where it was: an error forgets it
+  let busy = false;
+  let tries = 0;
+  let note = null;
+  const clear = () => {
+    note?.remove();
+    note = null;
+    media.hidden = false;
+  };
+  media.addEventListener("timeupdate", () => {
+    if (media.error || !media.currentTime) return;
+    at = media.currentTime;
+    if (media.readyState > 2) tries = 0;
+  });
+  media.addEventListener("seeking", () => media.currentTime && (at = media.currentTime));
+  const check = async () => {
+    if (busy) return;
+    busy = true;
+    const stuck = () => media.isConnected && (media.error || (media.readyState < 3 && !media.ended));
+    while (stuck()) {
+      const why = await paused(file);
+      if (!media.isConnected) return;
+      if (why && !note) {
+        note = h("div", { class: "preview-none", role: "status" }, icon("pause"), h("p", {}, why), h("p", { class: "muted" }, "It carries on by itself."));
+        media.hidden = true;
+        media.after(note);
+      } else if (!why && (note || media.error)) {
+        if (!note && (!at || tries++ > 2)) return void cant(); // it can be read, but not played
+        clear();
+        const url = media.src;
+        media.src = url; // start over: what it was waiting for is gone
+        media.currentTime = at;
+        media.play().catch(() => {});
+      }
+      await wait(2000);
+    }
+    clear();
+    busy = false;
+  };
+  media.addEventListener("playing", clear); // it may go on without our help
+  media.addEventListener("error", check);
+  media.addEventListener("waiting", () => setTimeout(check, 2000));
 }
 
 async function showText(stage, file, signal) {
@@ -165,7 +215,7 @@ async function showText(stage, file, signal) {
   }
 }
 
-function closePreview() {
+export function closePreview() {
   const dialog = $("#preview-dialog");
   if (dialog.open) dialog.close();
 }

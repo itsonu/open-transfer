@@ -7,8 +7,7 @@
 // button already goes back in the page.
 //
 // On this device's own window the dock never changes shape: a place with nothing in it
-// yet says so (#watch-none, #clipboard-none). Shelf appears once its section exists:
-// put <section id="shelf-section" data-in="shelf"> in the template.
+// yet says so (#watch-none, #clipboard-none).
 
 import { $, h, icon, ignoreTapsOn, state } from "./lib.js";
 import { leaving } from "./media.js";
@@ -37,7 +36,7 @@ const present = (selector) => {
   const el = $(selector);
   return Boolean(el) && !el.hidden;
 };
-const known = (id) => (id !== "recent" || state.info.owner) && (PLACES.some((p) => p.id === id) || id in EXTRAS);
+const known = (id) => (!["recent", "shelf"].includes(id) || state.info.owner) && (PLACES.some((p) => p.id === id) || id in EXTRAS);
 const current = () => document.body.dataset.place;
 const wanted = () => {
   const id = location.hash.slice(1);

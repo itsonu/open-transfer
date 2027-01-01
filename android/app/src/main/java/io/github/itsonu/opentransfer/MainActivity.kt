@@ -52,6 +52,7 @@ import com.chaquo.python.Python
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -143,6 +144,31 @@ class MainActivity : ComponentActivity() {
                     "{\"error\":\"unreadable\"}"
                 }
                 main.post { tellPage("ot-watch-picked", picked) }
+            }
+        }
+
+    /** "Add" under My Shelf: opened from where they are, also after a restart, so the permission is kept. */
+    private val pickShelf =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isEmpty()) return@registerForActivityResult // canceled
+            thread(name = "ot-pick-shelf", isDaemon = true) {
+                val picked = try {
+                    val chosen = JSONArray()
+                    for (uri in uris) {
+                        try {
+                            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } catch (e: SecurityException) {
+                            Log.w(LOG_TAG, "This file's permission can't be kept", e) // works until the app quits
+                        }
+                        val name = SharedFiles.nameOf(contentResolver, uri)
+                        chosen.put(JSONObject().put("uri", uri.toString()).put("name", name))
+                    }
+                    Python.getInstance().getModule("open_transfer.android").callAttr("shelf_pick", chosen.toString()).toString()
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "Couldn't put the chosen files on the Shelf", e)
+                    "{\"error\":\"unreadable\"}"
+                }
+                main.post { tellPage("ot-shelf-picked", picked) }
             }
         }
 
@@ -793,6 +819,18 @@ class MainActivity : ComponentActivity() {
             main.post {
                 try {
                     pickVideo.launch(arrayOf("video/*"))
+                } catch (e: ActivityNotFoundException) {
+                    toast(R.string.no_file_picker)
+                }
+            }
+        }
+
+        /** Answers with "ot-shelf-picked" once files are chosen. An app without this hides Add. */
+        @JavascriptInterface
+        fun pickShelf() {
+            main.post {
+                try {
+                    pickShelf.launch(arrayOf("*/*"))
                 } catch (e: ActivityNotFoundException) {
                     toast(R.string.no_file_picker)
                 }

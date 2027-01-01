@@ -128,16 +128,6 @@ def test_the_dock_fits(size: str, devices: list[Server], page) -> None:  # type:
     width, height = SIZES[size]
     page.set_viewport_size({"width": width, "height": height})
     open_alpha(devices, page)
-    # Shelf isn't built yet; its section alone puts it in the dock, so test with all three.
-    page.evaluate(
-        """() => {
-            const s = document.createElement("section");
-            s.id = "shelf-section"; s.dataset.in = "shelf";
-            document.querySelector("#main-view").append(s);
-            const watch = document.querySelector("#watch-section");
-            watch.hidden = true; watch.hidden = false;  // a change, so the dock looks again
-        }"""
-    )
     expect(page.locator("#dock .dock-item")).to_have_count(3)
     assert page.evaluate("document.documentElement.scrollWidth") <= width
     for box in page.locator("#dock .dock-item, #dock .dock-action").evaluate_all(

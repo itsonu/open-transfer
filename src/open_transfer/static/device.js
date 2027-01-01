@@ -67,7 +67,7 @@ function render() {
 }
 
 /** A sheet on a phone can be pulled down by its bar. */
-function dragToClose() {
+export function dragToClose(dialog) {
   const bar = dialog.querySelector(".drag-bar");
   let from = null;
   bar.addEventListener("pointerdown", (event) => {
@@ -101,5 +101,5 @@ export function initDevice() {
   $("#device-sync").addEventListener("click", () => $("#sync-open").click());
   $("#device-shortcuts").addEventListener("click", () => openSheet($("#shortcuts-dialog")));
   window.addEventListener("ot-mesh-state", render);
-  dragToClose();
+  dragToClose(dialog);
 }

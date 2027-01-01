@@ -20,16 +20,25 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from flask import Flask, Response, jsonify, request
 
 from open_transfer import filecrypt, picker
 from open_transfer.devices import valid_id, write_private
-from open_transfer.security import log_safe
 from open_transfer.serve import serve_file
 from open_transfer.storage import Storage, StorageError
-from open_transfer.watch import Refused, Theirs, _entry, _saving, _unseal, part_of, ranged, sealed
+from open_transfer.watch import (
+    Refused,
+    Share,
+    Theirs,
+    _entry,
+    _saving,
+    _unseal,
+    part_of,
+    ranged,
+    sealed,
+)
 
 if TYPE_CHECKING:
     from open_transfer.mesh import Mesh
@@ -39,6 +48,7 @@ log = logging.getLogger("open_transfer")
 PATH = "/api/p2p/v1/shelf"
 MAX_FILES = 500  # on a Shelf
 MAX_ASK = 64 * 1024  # bytes of a request from another app
+ASK_ANDROID = 5.0  # seconds: looking at a file there means opening it, and lists ask often
 MAX_READS = 6  # by one device at a time: each holds one of the server's threads
 _ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 _VERSION = re.compile(r"[0-9a-f-]{3,40}")
@@ -65,22 +75,55 @@ def _version(info: os.stat_result) -> str:
     return f"{info.st_size:x}-{info.st_mtime_ns:x}"
 
 
+# Android's side (PythonEvents.kt), set by android.start: openFile(address) gives a new
+# descriptor, or -1 without access; forgetFile(address) gives the permission back.
+android_files: Any = None
+
+
 @dataclass
 class Item:
     id: str
-    path: Path
+    path: Path  # only its name, for a file from Android's picker
     added: float
     # device → when it was paired. Access belongs to that pairing: however it ends, here or
     # from elsewhere in the network, pairing again doesn't bring it back.
     allowed: dict[str, float] = field(default_factory=dict)
+    uri: str = ""  # …and its content:// address there, which outlives a restart
+    _seen: tuple[float, os.stat_result | None] = (0.0, None)
 
-    def stat(self) -> os.stat_result | None:
+    @classmethod
+    def new(cls, path: Path, uri: str = "") -> Item:
+        return cls(secrets.token_urlsafe(12), path, time.time(), uri=uri)
+
+    @property
+    def place(self) -> Path | str:
+        return self.uri or self.path
+
+    def descriptor(self) -> int:
+        fd = int(android_files.openFile(self.uri)) if android_files is not None else -1
+        if fd < 0:
+            raise OSError("no access to this file any more")
+        return fd
+
+    def open(self) -> BinaryIO:
+        return os.fdopen(self.descriptor(), "rb") if self.uri else self.path.open("rb")
+
+    def stat(self, *, now: bool = True) -> os.stat_result | None:
         """``None`` when the file isn't there any more."""
+        if self.uri and not now and time.monotonic() - self._seen[0] < ASK_ANDROID:
+            return self._seen[1]
         try:
-            info = os.stat(self.path)
+            if self.uri:
+                with self.open() as fh:
+                    info = os.fstat(fh.fileno())
+            else:
+                info = os.stat(self.path)
         except OSError:
-            return None
-        return info if stat.S_ISREG(info.st_mode) else None
+            found = None
+        else:
+            found = info if stat.S_ISREG(info.st_mode) else None
+        self._seen = (time.monotonic(), found)
+        return found
 
 
 class Shelf(Theirs):
@@ -98,36 +141,46 @@ class Shelf(Theirs):
 
     # ------------------------------------------------------------- my Shelf
 
-    def add(self, path: Path, devices: dict[str, float] | None = None) -> Item:
-        """Put ``path`` on the Shelf; ``devices`` ``None`` leaves who can open it as it is."""
-        path = path.resolve()
+    def add(self, files: list[Item], devices: dict[str, float] | None = None) -> list[Item]:
+        """Put files on the Shelf; ``devices`` ``None`` leaves who can open them as it is."""
         with self._lock:
-            item = next((i for i in self._items.values() if i.path == path), None)
-            if item is None:
-                if len(self._items) >= MAX_FILES:
-                    raise ShelfError(400, "shelf_full", f"A Shelf holds {MAX_FILES} files.")
-                item = Item(secrets.token_urlsafe(12), path, time.time())
-                self._items[item.id] = item
+            there = {i.place: i for i in self._items.values()}
+            items = list({i.place: there.get(i.place, i) for i in files}.values())
+            new = {i.id: i for i in items if i.id not in self._items}
+            if len(self._items) + len(new) > MAX_FILES:
+                raise ShelfError(400, "shelf_full", f"A Shelf holds {MAX_FILES} files.")
+            self._items |= new
             if devices is not None:
+                for item in items:
+                    item.allowed = devices
+            self._save()
+        log.info("On the Shelf: %s new", len(new))
+        if devices is not None:
+            self._tell()
+        return items
+
+    def choose(self, files: list[Item]) -> list[dict[str, Any]]:
+        """Put files the owner just chose on the Shelf, for nobody yet: what the page needs to ask."""
+        before = set(self._items)
+        return [{**self.view(i), "new": i.id not in before} for i in self.add(files)]
+
+    def allow(self, item_ids: list[str], devices: dict[str, float]) -> list[Item]:
+        with self._lock:
+            items = [self.get(i) for i in item_ids]
+            for item in items:
                 item.allowed = devices
             self._save()
-        log.info("On the Shelf: %s", log_safe(path.name))
         self._tell()
-        return item
-
-    def allow(self, item_id: str, devices: dict[str, float]) -> Item:
-        with self._lock:
-            item = self.get(item_id)
-            item.allowed = devices
-            self._save()
-        self._tell()
-        return item
+        return items
 
     def remove(self, item_id: str) -> None:
         with self._lock:
-            if self._items.pop(item_id, None) is None:
+            item = self._items.pop(item_id, None)
+            if item is None:
                 return
             self._save()
+        if item.uri and android_files is not None:
+            android_files.forgetFile(item.uri)
         self._tell()
 
     def get(self, item_id: str) -> Item:
@@ -154,7 +207,7 @@ class Shelf(Theirs):
         return {i: t.paired_at for i, t in paired.items() if t}
 
     def view(self, item: Item) -> dict[str, Any]:
-        info = item.stat()
+        info = item.stat(now=False)
         size, modified = (info.st_size, info.st_mtime) if info else (0, 0.0)
         with self._lock:
             reading = sorted({device for (i, device), n in self._reads.items() if i == item.id})
@@ -193,13 +246,12 @@ class Shelf(Theirs):
         files = data.get("files") if isinstance(data, dict) else None
         for entry in files if isinstance(files, list) else []:
             try:
-                path, allowed = Path(entry["path"]), entry["allowed"]
-                if not (
-                    _ID.fullmatch(entry["id"]) and path.is_absolute() and "\0" not in str(path)
-                ):
+                path, allowed, uri = Path(entry["path"]), entry["allowed"], entry.get("uri", "")
+                placed = uri.startswith("content://") if uri else path.is_absolute()
+                if not (_ID.fullmatch(entry["id"]) and placed and "\0" not in str(path)):
                     continue
                 devices = {d: float(at) for d, at in allowed.items() if valid_id(d)}
-                item = Item(entry["id"], path, float(entry["added"]), devices)
+                item = Item(entry["id"], path, float(entry["added"]), devices, uri)
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue
             self._items[item.id] = item
@@ -207,6 +259,7 @@ class Shelf(Theirs):
     def _save(self) -> None:
         files = [
             {"id": i.id, "path": str(i.path), "added": i.added, "allowed": i.allowed}
+            | ({"uri": i.uri} if i.uri else {})
             for i in self._items.values()
         ]
         try:
@@ -243,7 +296,7 @@ class Shelf(Theirs):
         )
 
         def read(at: int, until: int) -> bytes:
-            with item.path.open("rb") as fh:
+            with item.open() as fh:
                 fh.seek(at)
                 data = fh.read(until - at)
                 if _version(os.fstat(fh.fileno())) != version:
@@ -271,7 +324,7 @@ class Shelf(Theirs):
                 "version": _version(info),
             }
             for i in items
-            if (info := i.stat())
+            if (info := i.stat(now=False))
         ]
 
     def _reading(self, item_id: str, device_id: str) -> Callable[[], None]:
@@ -289,6 +342,24 @@ class Shelf(Theirs):
         return done
 
     # ------------------------------------------------------- from my devices
+
+    def nearby(self) -> list[dict[str, Any]]:
+        """Files I may open, by device: also those last seen on one that is asleep now."""
+        here = {p.id for p in self.mesh.paired_online()}
+        found = []
+        for source in self.paired():
+            files, asleep = self._known(source["id"])[1], source["id"] not in here
+            found += [{**f, "from": source, "asleep": asleep} for f in files]
+        return found
+
+    def paired(self) -> list[dict[str, str]]:
+        """Every paired device, here or not: the ones a file can be for."""
+        out = []
+        for trusted in self.mesh.trust.all():
+            known = self.mesh._describe_peer(trusted.id) or {"platform": trusted.platform}
+            about = {k: str(known.get(k) or "") for k in ("name", "form", "platform")}
+            out.append({**about, "id": trusted.id, "name": about["name"] or trusted.name})
+        return sorted(out, key=lambda d: d["name"].casefold())
 
     def _clean(self, files: Any, device_id: str) -> list[dict[str, Any]]:
         out = []
@@ -316,8 +387,12 @@ class Shelf(Theirs):
         peer = next((p for p in self.mesh.paired_online() if p.id == device_id), None)
         rev, files = self._known(device_id)
         found = next((f for f in files if f["id"] == item_id), None)
-        if peer is None or found is None:
+        if found is None:
             raise _gone()
+        if peer is None:
+            trusted = self.mesh.trust.get(device_id)
+            name = trusted.name if trusted else "That device"
+            raise ShelfError(503, "asleep", f"{name} is asleep.")
         if version not in (None, found["version"]):
             raise _changed_file()
         size = int(found["size"])
@@ -375,7 +450,8 @@ def register(app: Flask, mesh: Mesh, storage: Storage, *, is_owner: Callable[[],
     @app.get("/api/shelf")
     def shelf_index() -> Response:
         owner_only()
-        return jsonify({"files": shelf.mine(), "nearby": shelf.nearby()})
+        mine, nearby = shelf.mine(), shelf.nearby()
+        return jsonify({"files": mine, "nearby": nearby, "devices": shelf.paired()})
 
     @app.post("/api/shelf")
     def shelf_add() -> Any:
@@ -383,25 +459,32 @@ def register(app: Flask, mesh: Mesh, storage: Storage, *, is_owner: Callable[[],
         owner_only()
         devices = shelf.devices(body()["devices"]) if "devices" in body() else None
         path = storage.resolve(str(body().get("name", "")))
-        return jsonify(shelf.view(shelf.add(path, devices))), 201
+        before = set(shelf._items)
+        (item,) = shelf.add([Item.new(path.resolve())], devices)
+        return jsonify({**shelf.view(item), "new": item.id not in before}), 201
 
     @app.post("/api/shelf/pick")
     def shelf_pick() -> Any:
-        """Choose a file anywhere on this computer. For nobody until devices are chosen."""
+        """Choose files anywhere on this computer. For nobody until devices are chosen."""
         owner_only()
         if not picker.available():
             raise ShelfError(501, "no_picker", "This computer can’t show a file dialog.")
-        path = picker.pick_file()
-        if path is None:
+        paths = picker.pick_files()
+        if not paths:
             return jsonify({"canceled": True})
-        if not path.is_file():
+        if not all(p.is_file() for p in paths):
             raise ShelfError(400, "not_a_file", "Only files can go on the Shelf.")
-        return jsonify(shelf.view(shelf.add(path))), 201
+        return jsonify({"files": shelf.choose([Item.new(p.resolve()) for p in paths])}), 201
 
-    @app.put("/api/shelf/<item_id>/devices")
-    def shelf_devices(item_id: str) -> Response:
+    @app.put("/api/shelf/devices")
+    def shelf_devices() -> Response:
+        """Who can open ``files``: these devices, and no others."""
         owner_only()
-        return jsonify(shelf.view(shelf.allow(item_id, shelf.devices(body().get("devices")))))
+        ids = body().get("files")
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise ShelfError(400, "bad_request", "Expected a list of files.")
+        items = shelf.allow(ids, shelf.devices(body().get("devices")))
+        return jsonify({"files": [shelf.view(i) for i in items]})
 
     @app.delete("/api/shelf/<item_id>")
     def shelf_remove(item_id: str) -> Response:
@@ -413,8 +496,16 @@ def register(app: Flask, mesh: Mesh, storage: Storage, *, is_owner: Callable[[],
     def shelf_open(item_id: str) -> Response:
         owner_only()
         item = shelf.get(item_id)
-        if item.stat() is None:
+        info = item.stat()
+        if info is None:
             raise _gone()
+        if item.uri:
+
+            def fetch(start: int, stop: int) -> tuple[Iterator[bytes], Callable[[], None]]:
+                share = Share(item.path.name, fd=item.descriptor(), public=False)
+                return share.read(start, stop), share.close
+
+            return ranged(item.path.name, info.st_size, fetch)
         return serve_file(item.path, inline=not _saving())
 
     @app.get("/api/shelf/from/<device_id>/<item_id>")

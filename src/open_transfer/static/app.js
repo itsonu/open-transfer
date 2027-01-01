@@ -11,6 +11,7 @@ import { initSync } from "./sync.js";
 import { initNotifications } from "./notify.js";
 import { announceSelf, busy, confirmSensitive, fetchState, forgetDirectFile, initNearby, isDeviceMode, mesh, openAddDevice, stageFiles } from "./nearby.js";
 import { canShareFiles, copyImage, initMedia, isImage, isVideo, openMenu, openPreview, openSheet, previewKind, shareFile, videoThumb } from "./media.js";
+import { initShelf, putOnShelf, refreshShelf } from "./shelf.js";
 import { initWatch, isShared, refreshWatch, renderWatch, toggleWatch } from "./watch.js";
 import { collectDropped, tooBigToZip, zipFiles, zipName, zipParts } from "./zip.js";
 
@@ -241,6 +242,7 @@ async function refresh() {
       }
     }
     if ((await refreshWatch()) && !inInbox()) renderFiles(); // rows say what's shared to watch
+    await refreshShelf();
     markOnline(true);
     if (!$("#fatal-view").hidden) showView("main");
   } catch (err) {
@@ -275,16 +277,17 @@ function showInbox() {
 }
 
 /** A file's picture: its thumbnail, a video's first frame, or an icon for its kind. */
-function fileThumb(file) {
+function fileThumb(file, url = urlFor(file, true)) {
   const thumb = h("span", { class: "thumb", "aria-hidden": "true" }, icon(KIND_ICON[file.kind] || "file"));
   thumb.style.setProperty("--kind", `var(--k-${file.kind})`);
+  if (!url) return thumb; // just the icon
   if (THUMB_MIME.has(file.mime) && file.size <= THUMB_MAX_BYTES) {
-    const img = h("img", { src: urlFor(file, true), alt: "", loading: "lazy", decoding: "async" });
+    const img = h("img", { src: url, alt: "", loading: "lazy", decoding: "async" });
     img.addEventListener("load", () => img.classList.add("is-loaded"), { once: true });
     img.addEventListener("error", () => img.remove(), { once: true });
     thumb.append(img);
   } else if (isVideo(file)) {
-    thumb.append(videoThumb(urlFor(file, true), file) ?? "");
+    thumb.append(videoThumb(url, file) ?? "");
   }
   return thumb;
 }
@@ -468,6 +471,7 @@ function fileActions(file, row) {
   else if (owner && state.info.local_open && file.kind !== "app") items.push({ label: "Open", icon: "file", run: () => localAction(file, "open") });
   if (owner && state.info.local_open) items.push({ label: "Show in folder", icon: "folder", run: () => localAction(file, "reveal") });
   if (owner && isVideo(file)) items.push({ label: isShared(file) ? "Stop sharing to watch" : "Share to watch", icon: "eye", run: () => toggleWatch(file) });
+  if (owner) items.push({ label: "Put on Shelf…", icon: "shelf", run: () => putOnShelf(file) });
   if (kind === "text" && file.size <= COPYABLE_TEXT_BYTES) items.push({ label: "Copy text", icon: "copy", run: () => copyFileText(file) });
   if (isImage(file) && navigator.clipboard?.write) {
     items.push({
@@ -1481,6 +1485,7 @@ function boot() {
   $("#library-sort").addEventListener("change", (event) => setLibrary({ sort: event.target.value }));
   initMedia();
   initWatch({ requestPoll: () => poll(true) });
+  initShelf({ requestPoll: () => poll(true), thumb: fileThumb });
   initClipboard();
   initSync();
   initDevice();

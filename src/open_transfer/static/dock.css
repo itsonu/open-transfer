@@ -433,7 +433,8 @@ body[data-place="recent"] #main-view[data-show="received"] > #recent-none {
   display: none;
 }
 
-#activity-show {
+#activity-show,
+#shelf-show {
   align-self: center;
   width: min(100%, 430px);
   height: 40px;
@@ -441,7 +442,8 @@ body[data-place="recent"] #main-view[data-show="received"] > #recent-none {
   background: var(--fill);
 }
 
-#activity-show button {
+#activity-show button,
+#shelf-show button {
   flex: 1;
   border: 0;
   border-radius: var(--r-pill);
@@ -451,14 +453,16 @@ body[data-place="recent"] #main-view[data-show="received"] > #recent-none {
   font-weight: 600;
 }
 
-#activity-show button[aria-pressed="true"] {
+#activity-show button[aria-pressed="true"],
+#shelf-show button[aria-pressed="true"] {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-1);
 }
 
 @media (prefers-color-scheme: dark) {
-  #activity-show button[aria-pressed="true"] {
+  #activity-show button[aria-pressed="true"],
+  #shelf-show button[aria-pressed="true"] {
     background: var(--mark); /* raised, so lighter than the track */
   }
 }
@@ -487,6 +491,123 @@ body[data-place="recent"] #library-title {
 /* It clears what was received too, so it's only where both are listed. */
 body[data-place="recent"] [data-show="sent"] #clear-history {
   display: none;
+}
+
+/* ------------------------------------------------------------------ shelf */
+
+body[data-place="shelf"] main {
+  max-width: calc(860px + 2 * var(--gutter));
+}
+
+.shelf {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 24px;
+}
+
+.shelf-half {
+  min-width: 0;
+}
+
+#shelf-show {
+  display: none;
+}
+
+#shelf-theirs h3 {
+  margin: 0 4px 8px;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+#shelf-theirs section + section {
+  margin-top: 20px;
+}
+
+.shelf .row {
+  min-height: 68px;
+}
+
+/* One control for a row: it covers the row, so a tap anywhere presses it. */
+.row .row-cover,
+.row .row-cover:active {
+  position: static;
+  flex: none;
+  transform: none; /* pressed, it would hold its cover in, and the tap would miss */
+}
+
+.row:has(.row-cover:active) {
+  background: var(--surface-hover);
+}
+
+.row-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.row.is-asleep {
+  opacity: 0.45;
+}
+
+.row-sub.is-missing {
+  white-space: normal;
+}
+
+.row-sub.is-open {
+  color: var(--accent-text);
+}
+
+#shelf-dialog h2 {
+  padding-bottom: 2px;
+  overflow-wrap: anywhere;
+}
+
+#shelf-note {
+  max-width: none;
+  margin: 0;
+}
+
+#shelf-dialog h3 {
+  margin: 18px 4px 8px;
+  font-size: 15px;
+}
+
+#shelf-awake {
+  max-width: none;
+  margin: 10px 4px 0;
+  font-size: 13px;
+}
+
+#shelf-pair {
+  margin-top: 16px;
+}
+
+#shelf-dialog .btn-large {
+  width: 100%;
+  margin-top: 16px;
+}
+
+#shelf-more .list {
+  margin-top: 12px;
+}
+
+@media (max-width: 699px) {
+  .shelf {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  #shelf-show {
+    display: inline-flex;
+    justify-self: center;
+  }
+
+  .shelf[data-show="mine"] [data-half="theirs"],
+  .shelf[data-show="theirs"] [data-half="mine"],
+  .shelf [data-half="theirs"] .section-head {
+    display: none;
+  }
 }
 
 /* ------------------------------------------------------------ this device */
@@ -623,7 +744,8 @@ body[data-place="recent"] [data-show="sent"] #clear-history {
     display: none; /* no keyboard to press them on */
   }
 
-  #activity-show {
+  #activity-show,
+  #shelf-show {
     height: 50px; /* 44px for a thumb, like the other segmented tabs */
   }
 }

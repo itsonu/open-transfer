@@ -201,6 +201,32 @@
           <ul class="list card" id="watch-list" hidden></ul>
         </section>
 
+        <section class="shelf" id="shelf-section" data-in="shelf" data-show="mine" aria-label="Shelf" hidden>
+          <div class="segmented" id="shelf-show" role="group" aria-label="Whose files">
+            <button type="button" data-show="mine" aria-pressed="true">My Shelf</button>
+            <button type="button" data-show="theirs" aria-pressed="false">From my devices</button>
+          </div>
+          <div class="shelf-half" data-half="mine">
+            <div class="section-head">
+              <h2>My Shelf</h2>
+              <button class="btn btn-tinted btn-small" id="shelf-add" type="button" aria-label="Add to my Shelf" hidden>Add</button>
+            </div>
+            <ul class="list card" id="shelf-mine" hidden></ul>
+            <div class="empty card" id="shelf-mine-none">
+              <h3>Your Shelf is empty</h3>
+              <p class="muted">Files here open on the devices you choose, without sending, while this device is awake.</p>
+            </div>
+          </div>
+          <div class="shelf-half" data-half="theirs">
+            <div class="section-head"><h2>From my devices</h2></div>
+            <div id="shelf-theirs"></div>
+            <div class="empty card" id="shelf-theirs-none">
+              <h3>No shared files</h3>
+              <p class="muted">Put a file on another device’s Shelf and choose this one. It opens here while that device is awake.</p>
+            </div>
+          </div>
+        </section>
+
         <div class="segmented" id="activity-show" data-in="recent" role="group" aria-label="Show">
           <button type="button" data-show="all" aria-pressed="true">All</button>
           <button type="button" data-show="received" aria-pressed="false">Received</button>
@@ -500,6 +526,34 @@
       <span aria-hidden="true">·</span>
       <a href="https://itsonu.github.io/open-transfer/terms.html" rel="noopener" target="_blank">Terms</a>
     </footer>
+  </dialog>
+
+  <dialog class="sheet sheet-panel" id="shelf-dialog" aria-labelledby="shelf-title">
+    <div class="drag-bar" aria-hidden="true"></div>
+    <form method="dialog" class="sheet-close-form">
+      <button class="icon-btn sheet-close" aria-label="Close" value="close">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </form>
+    <h2 id="shelf-title">Put on Shelf</h2>
+    <p class="muted" id="shelf-note"></p>
+    <h3 id="shelf-who">Which devices can open it</h3>
+    <div class="list card" id="shelf-devices"></div>
+    <p class="muted" id="shelf-awake">Only while this device is awake and on the same Wi‑Fi.</p>
+    <div id="shelf-pair" hidden>
+      <p class="muted">Pair a device first. Then it can open files on your Shelf.</p>
+      <button class="btn btn-primary btn-large" type="button">Add a device</button>
+    </div>
+    <button class="btn btn-primary btn-large" id="shelf-ok" type="button"></button>
+    <div id="shelf-more" hidden>
+      <button class="btn btn-primary btn-large" id="shelf-open" type="button">Open</button>
+      <div class="list card">
+        <button class="row" id="shelf-remove" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+          <span class="row-main"><span class="row-title">Take off Shelf</span><span class="row-sub">Closes it everywhere. Your file stays.</span></span>
+        </button>
+      </div>
+    </div>
   </dialog>
 
   <dialog class="sheet" id="connect-dialog" aria-labelledby="connect-title">
