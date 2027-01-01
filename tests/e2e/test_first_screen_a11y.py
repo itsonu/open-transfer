@@ -53,6 +53,10 @@ def open_first_screen(browser, url: str, **context):  # type: ignore[no-untyped-
     page.goto(url)
     expect(page.locator("#connection")).to_have_attribute("data-state", "online")
     expect(page.locator("#nearby-empty")).to_be_visible()
+    # Sizes are a hair off while the page slides in.
+    page.evaluate(
+        "Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().iterations < Infinity).map((a) => a.finished.catch(() => 0)))"
+    )
     return page
 
 
