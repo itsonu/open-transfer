@@ -16,9 +16,11 @@
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
   <link rel="manifest" href="{{ url_for('manifest') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=version) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dock.css', v=version) }}">
   <script type="module" src="{{ url_for('static', filename='app.js', v=version) }}"></script>
+  <script type="module" src="{{ url_for('static', filename='dock.js', v=version) }}"></script>
 </head>
-<body>
+<body data-place="send">
   <a class="skip-link" href="#main">Skip to content</a>
 
   <svg width="0" height="0" class="sprite" aria-hidden="true" focusable="false">
@@ -68,6 +70,12 @@
     <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
     <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-add-device" viewBox="0 0 24 24"><rect x="4" y="3" width="10" height="18" rx="2.4"/><path d="M8 17.8h2M19 9v6M16 12h6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4"/></symbol>
+    <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M3 18.5h18M5.5 21v-2.5M18.5 21v-2.5M6 15.5V6h4v9.5M10 15.5V4h4v11.5M14.3 7.3l3.3-.9 2.3 8.4"/></symbol>
+    <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12.5" rx="2.2"/><path d="M8.5 20.5h7M10.3 8.2v5.2l4.4-2.6z"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M9 4.5H7.5a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2H15M9 3h6v3.5H9zM9 12h6M9 16h4"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M4 12h16"/></symbol>
   </svg>
 
@@ -77,18 +85,22 @@
         <svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg>
         <span class="brand-name">Open Transfer</span>
       </a>
-      <div class="connection" id="connection" role="status" aria-live="polite">
-        <span class="connection-dot" aria-hidden="true"></span>
-        <span class="connection-text" id="connection-text">Connecting…</span>
-      </div>
-      <button class="icon-btn" id="notify-button" type="button" aria-label="Turn on notifications" title="Get notified about files, even when this window is in the background" hidden>
-        <svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg>
+      <h1 class="place-title" id="place-title" hidden>Send to</h1>
+      <button class="icon-btn" id="connect-button" type="button" aria-label="Add device" title="Add device" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-add-device"/></svg>
       </button>
-      <button class="btn btn-tinted" id="connect-button" type="button" hidden>
-        <svg class="icon" aria-hidden="true"><use href="#i-qr"/></svg>
-        <span>Add device</span>
+      <button class="icon-btn" id="recent-button" type="button" aria-label="Activity" title="Activity" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
+      </button>
+      <button class="icon-btn" id="device-button" type="button" aria-label="This device" title="This device" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
       </button>
     </header>
+    <!-- Announced while all is well, on screen only when it isn't. -->
+    <div class="notice connection" id="connection" role="status" aria-live="polite">
+      <span class="connection-text" id="connection-text">Connecting…</span>
+      <button class="btn btn-small" id="connection-retry" type="button">Try again</button>
+    </div>
 
     <main id="main" tabindex="-1">
       <!-- PIN screen -->
@@ -108,27 +120,14 @@
       </section>
 
       <!-- Main view -->
-      <div class="view" id="main-view" hidden>
-        <h1 class="visually-hidden">Send and receive files</h1>
-        <section class="nearby" id="nearby" aria-labelledby="nearby-title">
-          <div class="me-line">
-            <span class="me-icon" id="me-icon" aria-hidden="true"></span>
-            <div class="me-text">
-              <button class="me-name" id="me-name" type="button" title="Rename this device">
-                <span id="me-name-text">This device</span>
-                <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
-              </button>
-              <span class="me-status" id="me-status"></span>
-              <button class="btn btn-tinted btn-small me-allow" type="button" id="me-allow" hidden>Allow on this network</button>
-            </div>
+      <div class="view" id="main-view" data-show="all" hidden>
+        <section class="nearby" id="nearby" data-in="send" aria-labelledby="nearby-title">
+          <div class="notice" id="me-notice" role="status" hidden>
+            <span id="me-notice-text"></span>
+            <button class="btn btn-small" id="me-notice-fix" type="button"></button>
           </div>
-          <div class="section-head">
-            <h2 id="nearby-title">Nearby devices</h2>
-            <span class="section-meta" id="nearby-meta"></span>
-            <div class="section-tools">
-              <button class="btn btn-plain btn-small" id="select-all" type="button" hidden>Select all</button>
-            </div>
-          </div>
+          <h2 class="visually-hidden" id="nearby-title">Nearby devices</h2>
+          <span class="visually-hidden" id="nearby-meta"></span>
           <ul class="device-grid" id="device-grid" aria-label="Nearby devices" hidden></ul>
           <div class="everyone-target" id="everyone-target">
             <span class="everyone-icon" aria-hidden="true"><svg class="icon"><use href="#i-wifi"/></svg></span>
@@ -138,8 +137,9 @@
           <div class="nearby-empty card" id="nearby-empty">
             <div class="radar" aria-hidden="true"><span></span><span></span><span></span>
               <svg class="icon"><use href="#i-wifi"/></svg></div>
-            <h3 id="nearby-empty-title">Looking for devices…</h3>
-            <p class="muted" id="nearby-empty-text">Open Open Transfer on your other devices — they’ll appear here.</p>
+            <h3 id="nearby-empty-title">Add your first device</h3>
+            <p class="muted" id="nearby-empty-text">Open the app on another device on this Wi‑Fi, or scan a code.</p>
+            <button class="btn btn-primary" id="first-device" type="button">Add device</button>
             <details class="nearby-help" id="nearby-help">
               <summary>Not seeing a device?</summary>
               <ul>
@@ -147,41 +147,44 @@
                 <li>Open Transfer is open on the other device.</li>
                 <li>A VPN is off on either device.</li>
                 <li>A firewall isn’t blocking Open Transfer. Windows asks the first time: choose <em>Private networks</em>.</li>
-                <li>Still nothing? Use <b>Add device</b> above and enter its code or address.</li>
+                <li>Still nothing? Use <b>Add device</b> and enter its code or address.</li>
               </ul>
             </details>
           </div>
         </section>
 
-        <section class="send" id="send-section" aria-labelledby="drop-title">
-          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-describedby="drop-hint">
-            <div class="drop-icon" aria-hidden="true"><svg class="icon"><use href="#i-upload"/></svg></div>
-            <h2 class="drop-title" id="drop-title">
-              <span class="only-pointer" id="drop-title-pointer">Drop files to send</span>
-              <span class="only-touch" id="drop-title-touch">Send files</span>
-            </h2>
-            <p class="drop-sub">
-              <span class="only-pointer">or <span class="link-like">choose from your computer</span></span>
-              <span class="only-touch"><span class="link-like">Tap to choose photos or files</span></span>
-            </p>
-            <button class="btn btn-plain btn-small drop-clipboard" type="button" id="dropzone-clipboard" hidden>
-              <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Send what you copied</span>
+        <section class="send" id="send-section" data-in="send" aria-label="Choose what to send">
+          <div class="send-cta">
+            <button class="btn btn-primary" id="dropzone" type="button" aria-describedby="drop-hint">
+              <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
+              <span id="drop-title"><span class="only-pointer" id="drop-title-pointer">Choose files</span><span class="only-touch" id="drop-title-touch">Choose files</span></span>
             </button>
-            <p class="drop-hint" id="drop-hint"></p>
-            <input type="file" id="file-input" multiple hidden>
-            <input type="file" id="folder-input" hidden webkitdirectory>
+            <button class="btn btn-tinted" id="dropzone-clipboard" type="button" title="Send what you copied (Ctrl/⌘+Shift+V)" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>Clipboard</span>
+            </button>
+            <button class="icon-btn send-more" id="send-more" type="button" aria-label="More ways to send" title="More ways to send" aria-expanded="false" aria-controls="send-options">
+              <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
+            </button>
           </div>
-          <label class="keep-place" id="keep-place-row" hidden><input type="checkbox" id="keep-place"> Keep where photos and videos were taken</label>
+          <p class="send-for" id="send-for" hidden>
+            <span id="send-for-names"></span>
+            <button class="btn btn-plain btn-small" id="select-all" type="button" hidden>Select all</button>
+          </p>
+          <p class="drop-hint only-pointer" id="drop-tip">Or drop files on a device</p>
+          <p class="drop-hint" id="drop-hint"></p>
+          <input type="file" id="file-input" multiple hidden>
+          <input type="file" id="folder-input" hidden webkitdirectory>
+          <div class="list card" id="latest" role="group" aria-label="Last file received" hidden></div>
         </section>
 
-        <section class="watch" id="watch-section" aria-labelledby="watch-title" hidden>
+        <section class="watch" id="watch-section" data-in="watch" aria-labelledby="watch-title" hidden>
           <div class="section-head">
-            <h2 id="watch-title">Watch on another device</h2>
-            <span class="section-meta" id="watch-meta"></span>
+            <h2 id="watch-title">Watch</h2>
             <button class="btn btn-tinted btn-small" id="watch-pick" type="button" hidden>
-              <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg><span>Choose a video…</span>
+              <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg><span>Share a video…</span>
             </button>
           </div>
+          <p class="muted watch-hint" id="watch-hint" hidden></p>
           <div class="card watch-card" id="watch-card" hidden>
             <video id="watch-player" controls preload="metadata" playsinline></video>
             <div class="watch-card-body">
@@ -195,17 +198,48 @@
               </div>
             </div>
           </div>
-          <p class="muted watch-hint" id="watch-hint" hidden></p>
           <ul class="list card" id="watch-list" hidden></ul>
         </section>
 
-        <section class="transfers" id="activity" aria-label="Transfers" hidden>
-          <div class="section-head"><h2>Transfers</h2></div>
+        <section class="shelf" id="shelf-section" data-in="shelf" data-show="mine" aria-label="Shelf" hidden>
+          <div class="segmented" id="shelf-show" role="group" aria-label="Whose files">
+            <button type="button" data-show="mine" aria-pressed="true">My Shelf</button>
+            <button type="button" data-show="theirs" aria-pressed="false">From my devices</button>
+          </div>
+          <div class="shelf-half" data-half="mine">
+            <div class="section-head">
+              <h2>My Shelf</h2>
+              <button class="btn btn-tinted btn-small" id="shelf-add" type="button" aria-label="Add to my Shelf" hidden>Add</button>
+            </div>
+            <ul class="list card" id="shelf-mine" hidden></ul>
+            <div class="empty card" id="shelf-mine-none">
+              <h3>Your Shelf is empty</h3>
+              <p class="muted">Files here open on the devices you choose, without sending, while this device is awake.</p>
+            </div>
+          </div>
+          <div class="shelf-half" data-half="theirs">
+            <div class="section-head"><h2>From my devices</h2></div>
+            <div id="shelf-theirs"></div>
+            <div class="empty card" id="shelf-theirs-none">
+              <h3>No shared files</h3>
+              <p class="muted">Put a file on another device’s Shelf and choose this one. It opens here while that device is awake.</p>
+            </div>
+          </div>
+        </section>
+
+        <div class="segmented" id="activity-show" data-in="recent" role="group" aria-label="Show">
+          <button type="button" data-show="all" aria-pressed="true">All</button>
+          <button type="button" data-show="received" aria-pressed="false">Received</button>
+          <button type="button" data-show="sent" aria-pressed="false">Sent</button>
+        </div>
+
+        <section class="transfers" id="activity" data-in="recent" aria-label="Now" hidden>
+          <div class="section-head"><h2>Now</h2></div>
           <ul class="list card jobs" id="job-list"></ul>
           <ul class="list card jobs" id="incoming-list"></ul>
         </section>
 
-        <section class="transfers" id="transfers" aria-label="Uploads" hidden>
+        <section class="transfers" id="transfers" data-in="recent" aria-label="Uploads" hidden>
           <div class="section-head">
             <h2>Sending</h2>
             <span class="section-meta" id="transfers-meta"></span>
@@ -214,7 +248,7 @@
           <ul class="list card" id="transfer-list"></ul>
         </section>
 
-        <section class="transfers" id="history-section" aria-labelledby="history-title" hidden>
+        <section class="transfers" id="history-section" data-in="recent" aria-labelledby="history-title" hidden>
           <div class="section-head">
             <h2 id="history-title">Activity</h2>
             <span class="section-meta" id="history-meta"></span>
@@ -243,7 +277,7 @@
           <p class="muted history-empty" id="history-empty" hidden>Nothing matches.</p>
         </section>
 
-        <section class="transfers clipboard" id="clipboard-section" aria-labelledby="clip-title" hidden>
+        <section class="transfers clipboard" id="clipboard-section" data-in="clipboard" aria-labelledby="clip-title" hidden>
           <div class="section-head">
             <h2 id="clip-title">Clipboard</h2>
             <span class="section-meta" id="clip-meta"></span>
@@ -270,7 +304,24 @@
           <ul class="list card" id="clip-list" hidden></ul>
         </section>
 
-        <section class="library" id="library" aria-labelledby="library-title">
+        <div class="empty card" id="watch-none" data-in="watch" hidden>
+          <div class="empty-icon" aria-hidden="true"><svg class="icon"><use href="#i-tv"/></svg></div>
+          <h2>Nothing to watch yet</h2>
+          <p class="muted">Videos shared to watch on this Wi‑Fi show up here.</p>
+        </div>
+        <div class="empty card" id="clipboard-none" data-in="clipboard" hidden>
+          <div class="empty-icon" aria-hidden="true"><svg class="icon"><use href="#i-clip"/></svg></div>
+          <h2>Pair a device first</h2>
+          <p class="muted">Then what you copy here can be pasted there.</p>
+        </div>
+
+        <div class="empty card" id="recent-none" data-in="recent" hidden>
+          <div class="empty-icon" aria-hidden="true"><svg class="icon"><use href="#i-clock"/></svg></div>
+          <h2>Nothing yet</h2>
+          <p class="muted">Files you send and get show up here.</p>
+        </div>
+
+        <section class="library" id="library" data-in="recent" aria-labelledby="library-title">
           <div class="section-head">
             <h2 id="library-title">Shared files</h2>
             <span class="section-meta" id="library-meta"></span>
@@ -354,17 +405,18 @@
       </section>
     </main>
 
-    <footer class="footer">
-      <span>Open Transfer {{ version }}</span>
-      <span aria-hidden="true">·</span>
-      <span>Files stay on your network</span>
-      <span aria-hidden="true">·</span>
-      <a href="https://github.com/itsonu/open-transfer" rel="noopener" target="_blank">Open source</a>
-      <span aria-hidden="true">·</span>
-      <a href="https://itsonu.github.io/open-transfer/privacy.html" rel="noopener" target="_blank">Privacy policy</a>
-      <span aria-hidden="true">·</span>
-      <a href="https://itsonu.github.io/open-transfer/terms.html" rel="noopener" target="_blank">Terms</a>
-    </footer>
+  </div>
+
+  <!-- The dock: static/dock.js fills in the places that exist. -->
+  <div class="dock-wrap" id="dock" hidden>
+    <button class="live-pill" id="live-pill" type="button" hidden>
+      <svg class="device-ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="ring-track" cx="32" cy="32" r="28"/><circle class="ring-value" cx="32" cy="32" r="28" pathLength="100"/></svg>
+      <span id="live-pill-text"></span><span id="live-pill-percent"></span>
+    </button>
+    <nav class="dock" aria-label="Places" data-at="0" data-count="1"><span class="dock-mark" aria-hidden="true"></span></nav>
+    <button class="dock-action" id="dock-clipboard" type="button" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>Clipboard</span>
+    </button>
   </div>
 
   <div class="drop-overlay" id="drop-overlay" aria-hidden="true">
@@ -380,24 +432,11 @@
       <div class="send-bar-info">
         <span class="send-bar-files" id="send-bar-files"></span>
         <span class="send-bar-to" id="send-bar-to"></span>
-        <label class="send-fast" id="send-fast-row" hidden title="Skips the encryption: faster on a very fast link (2.5/10 Gb Ethernet, Thunderbolt). The other device is asked first.">
-          <input type="checkbox" id="send-fast"> Fast: send without encryption
-        </label>
       </div>
       <div class="send-bar-actions">
-        <button class="btn btn-plain btn-small" id="send-preview" type="button" hidden>Preview</button>
         <button class="btn btn-plain btn-small" id="send-clear" type="button">Clear</button>
-        <button class="btn btn-tinted" id="send-pick" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Add files</span>
-        </button>
-        <button class="btn btn-tinted" id="send-folder" type="button" title="Zip a folder and send it">
-          <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Folder</span>
-        </button>
-        <button class="btn btn-tinted" id="send-text" type="button">
-          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>Text</span>
-        </button>
-        <button class="btn btn-tinted" id="send-clipboard" type="button" title="Send what you copied (Ctrl/⌘+Shift+V)" hidden>
-          <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Clipboard</span>
+        <button class="icon-btn send-more" id="send-bar-more" type="button" aria-label="More ways to send" title="More ways to send" aria-expanded="false" aria-controls="send-options">
+          <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
         </button>
         <button class="btn btn-primary" id="send-go" type="button" disabled>
           <svg class="icon" aria-hidden="true"><use href="#i-send"/></svg><span>Send</span>
@@ -405,6 +444,117 @@
       </div>
     </div>
   </div>
+
+  <!-- Opened by both "…" buttons; the second part only from the send bar. -->
+  <div class="menu" id="send-options" role="group" aria-label="More ways to send" hidden>
+    <button class="menu-item" id="send-text" type="button">
+      <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>Text</span>
+    </button>
+    <button class="menu-item" id="send-folder" type="button" title="Zip a folder and send it">
+      <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Folder</span>
+    </button>
+    <div class="send-bar-options" id="send-bar-options">
+    <button class="menu-item" id="send-pick" type="button">
+      <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg><span>Add files</span>
+    </button>
+    <button class="menu-item" id="send-clipboard" type="button" title="Send what you copied (Ctrl/⌘+Shift+V)" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span>Clipboard</span>
+    </button>
+    <button class="menu-item" id="send-preview" type="button" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>Preview</span>
+    </button>
+    <div id="send-photo-options" hidden>
+      <label class="menu-item" id="keep-place-row" hidden><input type="checkbox" id="keep-place"> Keep where photos and videos were taken</label>
+    </div>
+    </div>
+  </div>
+
+  <dialog class="sheet sheet-panel" id="device-dialog" aria-labelledby="device-title">
+    <div class="drag-bar" aria-hidden="true"></div>
+    <form method="dialog" class="sheet-close-form">
+      <button class="icon-btn sheet-close" aria-label="Close" value="close">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </form>
+    <h2 id="device-title">This device</h2>
+    <div class="me-line">
+      <span class="me-icon" id="me-icon" aria-hidden="true"></span>
+      <div class="me-text">
+        <button class="me-name" id="me-name" type="button" title="Rename this device">
+          <span id="me-name-text">This device</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+        </button>
+        <span class="me-status" id="me-status"></span>
+        <button class="btn btn-tinted btn-small me-allow" type="button" id="me-allow" hidden>Allow on this network</button>
+      </div>
+    </div>
+    <div class="list card">
+      <button class="row" id="device-add" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-add-device"/></svg><span class="row-title">Add a device</span>
+      </button>
+      <button class="row" id="device-sync" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-clip"/></svg><span class="row-title">Clipboard sync</span><span class="muted" id="device-sync-state"></span>
+      </button>
+      <div class="row" id="notify-row" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="row-title">Notifications</span>
+        <button class="btn btn-tinted btn-small" id="notify-button" type="button" aria-label="Turn on notifications" title="Get notified about files, even when this window is in the background" hidden>Turn on</button>
+      </div>
+      <label class="row switch-row" id="login-row" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-desktop"/></svg><span class="row-title">Start at login</span>
+        <input type="checkbox" role="switch" id="sync-login">
+      </label>
+      <button class="row" id="device-shortcuts" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-list"/></svg><span class="row-title">Keyboard shortcuts</span>
+      </button>
+    </div>
+    <section id="paired-section" aria-labelledby="paired-title" hidden>
+      <h3 id="paired-title">Paired devices</h3>
+      <div class="list card" id="paired-list"></div>
+    </section>
+    <section id="guests-section" aria-labelledby="guests-title" hidden>
+      <h3 id="guests-title">Guests</h3>
+      <div class="list card" id="guests-list"></div>
+    </section>
+    <footer class="footer">
+      <span>Open Transfer {{ version }}</span>
+      <span aria-hidden="true">·</span>
+      <span>Files stay on your network</span>
+      <span aria-hidden="true">·</span>
+      <a href="https://github.com/itsonu/open-transfer" rel="noopener" target="_blank">Open source</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://itsonu.github.io/open-transfer/privacy.html" rel="noopener" target="_blank">Privacy policy</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://itsonu.github.io/open-transfer/terms.html" rel="noopener" target="_blank">Terms</a>
+    </footer>
+  </dialog>
+
+  <dialog class="sheet sheet-panel" id="shelf-dialog" aria-labelledby="shelf-title">
+    <div class="drag-bar" aria-hidden="true"></div>
+    <form method="dialog" class="sheet-close-form">
+      <button class="icon-btn sheet-close" aria-label="Close" value="close">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </form>
+    <h2 id="shelf-title">Put on Shelf</h2>
+    <p class="muted" id="shelf-note"></p>
+    <h3 id="shelf-who">Which devices can open it</h3>
+    <div class="list card" id="shelf-devices"></div>
+    <p class="muted" id="shelf-awake">Only while this device is awake and on the same Wi‑Fi.</p>
+    <div id="shelf-pair" hidden>
+      <p class="muted">Pair a device first. Then it can open files on your Shelf.</p>
+      <button class="btn btn-primary btn-large" type="button">Add a device</button>
+    </div>
+    <button class="btn btn-primary btn-large" id="shelf-ok" type="button"></button>
+    <div id="shelf-more" hidden>
+      <button class="btn btn-primary btn-large" id="shelf-open" type="button">Open</button>
+      <div class="list card">
+        <button class="row" id="shelf-remove" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+          <span class="row-main"><span class="row-title">Take off Shelf</span><span class="row-sub">Closes it everywhere. Your file stays.</span></span>
+        </button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog class="sheet" id="connect-dialog" aria-labelledby="connect-title">
     <form method="dialog" class="sheet-close-form">
@@ -448,7 +598,7 @@
             <span>Guest link</span>
             <span class="muted" id="invite-expiry"></span>
           </div>
-          <p class="muted invite-note">Single use, expires in 10 min — lets one guest in past the PIN, then dies.</p>
+          <p class="muted invite-note">Works once, within 10 minutes. Your guest can use this device for a day, and you’re asked before each file they send.</p>
           <div class="url-field" id="invite-field" hidden>
             <code id="invite-url" class="url-text"></code>
             <button class="btn btn-tinted btn-small" type="button" id="invite-copy">
@@ -622,7 +772,7 @@
       <dt><kbd>Ctrl</kbd> <kbd>V</kbd></dt><dd>Paste files or text to send</dd>
       <dt><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>V</kbd></dt><dd>Send what you copied</dd>
       <dt><kbd>Ctrl</kbd> <kbd>C</kbd></dt><dd>Copy the file you’re on (text, picture or link)</dd>
-      <dt><kbd>Alt</kbd> <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Quick send to a favorite</dd>
+      <dt><kbd>Alt</kbd> <kbd>1</kbd>–<kbd>9</kbd></dt><dd>Quick send to a favourite</dd>
       <dt><kbd>/</kbd></dt><dd>Search</dd>
       <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous / next file in a preview</dd>
       <dt><kbd>Esc</kbd></dt><dd>Close, or clear what’s waiting to be sent</dd>

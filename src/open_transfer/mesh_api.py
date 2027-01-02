@@ -58,6 +58,8 @@ PUBLIC_P2P_ENDPOINTS = {
     "p2p_clip",
     "p2p_sync",
     "p2p_sync_forward",
+    "p2p_watch",
+    "p2p_shelf",
     # iPhone/iPad Shortcuts: a per-device token instead of the PIN.
     "sync_client_push",
     "sync_client_latest",
@@ -717,7 +719,7 @@ def register(
             current,
             targets,
             data.get("files"),  # type: ignore[arg-type]
-            fast=current.is_owner and data.get("fast") is True,  # only this device's own owner
+            send_id=_send_id(data),
         )
         return jsonify({"job": mesh._job_view(job)}), 201
 
@@ -780,6 +782,11 @@ def register(
         mesh.cancel_job(job_id, viewer().id)
         return jsonify({"ok": True})
 
+    @app.post("/api/send/<job_id>/pause")
+    def ui_send_pause(job_id: str) -> Response:
+        mesh.pause_job(job_id, viewer(), body_json().get("paused") is True)
+        return jsonify({"ok": True})
+
     @app.delete("/api/send/<job_id>/targets/<target_id>")
     def ui_send_cancel_target(job_id: str, target_id: str) -> Response:
         mesh.cancel_target(job_id, viewer(), target_id)
@@ -819,7 +826,9 @@ def register(
         targets = data.get("to") if isinstance(data, dict) else None
         if targets is not None and not isinstance(targets, list):
             raise MeshError(400, "bad_request", "Invalid targets.")
-        job = mesh.retry_job(job_id, current, list(targets) if targets is not None else None)
+        job = mesh.retry_job(
+            job_id, current, list(targets) if targets is not None else None, _send_id(data)
+        )
         return jsonify({"job": mesh._job_view(job)}), 201
 
     @app.post("/api/incoming/<session_id>/direct")
@@ -980,6 +989,31 @@ def register(
     def ui_invite_info() -> Response:
         owner_only()
         return jsonify(mesh.invite_info())
+
+    @app.delete("/api/invites/<token>")
+    def ui_invite_cancel(token: str) -> Response:
+        owner_only()
+        if not mesh.cancel_invite(token):
+            raise MeshError(404, "not_found", "That link was already used or has run out.")
+        return jsonify({"ok": True})
+
+    @app.get("/api/guests")
+    def ui_guests() -> Response:
+        owner_only()
+        return jsonify({"guests": mesh.guests()})
+
+    @app.delete("/api/guests/<visitor_id>")
+    def ui_guest_remove(visitor_id: str) -> Response:
+        owner_only()
+        if not mesh.remove_guest(visitor_id):
+            raise MeshError(404, "not_found", "That guest isn’t here any more.")
+        return jsonify({"ok": True})
+
+
+def _send_id(data: dict[str, Any]) -> str:
+    """The id a page gave its send ("" from older ones: every request is a new send)."""
+    value = data.get("id")
+    return value[:64] if isinstance(value, str) else ""
 
 
 def _clean_origin(origin: dict[str, Any], sender: dict[str, Any]) -> dict[str, Any]:

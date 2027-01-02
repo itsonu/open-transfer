@@ -121,6 +121,12 @@ def test_the_windows_app_offers_to_allow_it(page, devices: list[Server]) -> None
     page.route("**/api/state*", patch)
     page.route("**/api/network/allow", allow)
     page.goto(devices[0].url)
+    # On Send in one sentence with its button; the whole story is in This device.
+    expect(page.locator("#me-notice-text")).to_have_text(
+        "Mac can’t reach this device.", timeout=10_000
+    )
+    expect(page.locator("#me-notice-fix")).to_have_text("Allow on this network")
+    page.click("#device-button")
     button = page.locator("#me-allow")
     expect(button).to_be_visible(timeout=10_000)
     expect(button).to_have_text("Allow on this network")
@@ -133,6 +139,8 @@ def test_no_allow_button_without_the_windows_app(page, devices: list[Server]) ->
     _network(page, {"public": [], "unreachable_by": ["Mac"], "reachable_by": 0, "can_allow": False})
     page.goto(devices[0].url)
     expect(page.locator("#me-status")).to_contain_text("can’t reach", timeout=10_000)
+    page.click("#me-notice-fix")  # no button to fix it here: it opens what to do
+    expect(page.locator("#me-status")).to_be_visible()
     expect(page.locator("#me-allow")).to_be_hidden()
 
 
@@ -209,7 +217,7 @@ def test_with_https_the_share_sheet_shows_the_certificate(page, devices: list[Se
 
     page.route("**/api/state*", patch)
     page.goto(devices[0].url)
-    expect(page.locator("#me-status")).to_be_visible(timeout=10_000)
+    expect(tile(page, "Bravo")).to_be_visible(timeout=10_000)
     page.click("#connect-button")
     note = page.locator("#tls-note")
     expect(note).to_be_visible()
@@ -220,7 +228,7 @@ def test_the_owner_chooses_whether_to_refuse_unencrypted_transfers(
     page, devices: list[Server]
 ) -> None:  # type: ignore[no-untyped-def]
     page.goto(devices[0].url)
-    expect(page.locator("#me-status")).to_be_visible(timeout=10_000)
+    expect(tile(page, "Bravo")).to_be_visible(timeout=10_000)
     page.click("#connect-button")
     page.get_by_text("More options").click()
     box = page.locator("#enc-only")
@@ -230,7 +238,7 @@ def test_the_owner_chooses_whether_to_refuse_unencrypted_transfers(
     state = page.evaluate("fetch('/api/state').then((r) => r.json())")
     assert state["settings"]["encrypted_only"] is False
     page.reload()
-    expect(page.locator("#me-status")).to_be_visible(timeout=10_000)
+    expect(tile(page, "Bravo")).to_be_visible(timeout=10_000)
     page.click("#connect-button")
     page.get_by_text("More options").click()
     expect(page.locator("#enc-only")).not_to_be_checked()

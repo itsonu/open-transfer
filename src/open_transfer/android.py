@@ -10,9 +10,11 @@ run exactly the same server, discovery and transfer code as desktops::
 
 ``listener`` is any Java/Kotlin object with ``onEvent(name: String, json: String)``;
 it's told about ``"offer"`` (someone wants to send files — show a
-notification, whose Accept / Decline call :func:`decide`), ``"received"`` (a file was saved — run the media scanner) and
+notification, whose Accept / Decline call :func:`decide`), ``"offer_over"`` (that was answered
+somewhere, taken back or expired — remove it), ``"received"`` (a file was saved — run the media scanner) and
 ``"clipboard"`` (a clip from another of your devices — put it on the
-clipboard; Android allows that from the background).
+clipboard; Android allows that from the background). It also opens the files on the Shelf:
+``openFile(address)`` gives a descriptor or -1, ``forgetFile(address)`` ends the permission.
 
 Android only lets the app in front read the clipboard, so Kotlin reads it
 (when the app comes to the front, from the Quick Settings tile, the share
@@ -23,15 +25,18 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
 from typing import Any
 
+from open_transfer import shelf
 from open_transfer.config import Config
 from open_transfer.mesh import MeshError, Viewer
 from open_transfer.node import Node
 from open_transfer.sync.protocol import SyncError
+from open_transfer.watch import Share, is_video_name
 
 log = logging.getLogger("open_transfer")
 
@@ -83,6 +88,7 @@ def start(
                 return True
 
             node.mesh.sync.set_writer(write_clip)
+            shelf.android_files = listener
         node.start()
         log.info("Open Transfer is running on port %s as %s", node.port, node.mesh.identity.name)
         _node = node
@@ -145,6 +151,51 @@ def decide(session_id: str, accept: bool) -> str:
     except MeshError as exc:
         return json.dumps({"error": exc.code, "message": str(exc)})
     return json.dumps({"state": session.state})
+
+
+def watch_pick(fd: int, name: str) -> str:
+    """A video chosen in Android's file picker, by its open descriptor (JSON for the page).
+
+    Not copied and not shared yet: the page previews it, then shares or drops it."""
+    node = _node
+    if node is None:
+        os.close(int(fd))
+        return json.dumps({"error": "stopped"})
+    share = Share(str(name), fd=int(fd), public=False)
+    try:  # a video in the cloud comes as a pipe: it can't be played from the middle
+        readable = bool(os.pread(share.fd, 1, 0))
+    except OSError:
+        readable = False
+    if not readable or not is_video_name(share.name):
+        share.close()
+        return json.dumps({"error": "not_a_video"})
+    watch = node.mesh.watch
+    return json.dumps(watch.entry(watch.add(share), share))
+
+
+def shelf_pick(chosen: str) -> str:
+    """Files chosen in Android's file picker, for the Shelf (JSON ``[{uri, name}]``).
+
+    Kotlin keeps the permission to them. They're for nobody until the page has asked which
+    devices: it gets the same answer as from ``POST /api/shelf/pick``."""
+    node = _node
+    if node is None:
+        return json.dumps({"error": "stopped"})
+    files = [
+        shelf.Item.new(Path(Path(str(f["name"])).name or "file"), str(f["uri"]))
+        for f in json.loads(chosen)
+    ]
+    here = [f for f in files if f.stat()]  # one in the cloud comes as a pipe
+    answer: dict[str, Any] = {} if len(here) == len(files) else {"error": "unreadable"}
+    try:
+        answer["files"] = node.mesh.shelf.choose(here)
+    except shelf.ShelfError as exc:
+        answer = {"error": exc.code, "message": str(exc)}
+    kept = {i.uri for i in node.mesh.shelf._items.values()}
+    for f in files:
+        if f.uri not in kept:
+            shelf.android_files.forgetFile(f.uri)
+    return json.dumps(answer)
 
 
 def is_running() -> bool:

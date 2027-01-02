@@ -1,0 +1,924 @@
+/* Open Transfer — the dock. One place on screen at a time.
+   Loaded after app.css. Locked design: docs/design/DESIGN-SYSTEM.md */
+
+:root {
+  --fill: #e9e9ed; /* quiet buttons, segmented track, avatars */
+  --mark: rgba(0, 0, 0, 0.08); /* pill behind the current place */
+  --dock-glass: rgba(255, 255, 255, 0.78);
+  --notice: #fff1de;
+  --r-tile: 24px;
+  --r-card: 20px;
+  --r-sheet: 28px;
+  --tap: 48px;
+  --dock-h: 64px;
+  --dock-gap: 18px;
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-move: 320ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fill: #2c2c2e;
+    --mark: rgba(255, 255, 255, 0.16);
+    --dock-glass: rgba(44, 44, 46, 0.76);
+    --notice: #33230c;
+  }
+}
+
+/* ----------------------------------------------------------------- places */
+
+/* Every section says which places it belongs to (data-in). The others are off screen. */
+body[data-place="send"] #main-view > [data-in]:not([data-in~="send"]),
+body[data-place="shelf"] #main-view > [data-in]:not([data-in~="shelf"]),
+body[data-place="watch"] #main-view > [data-in]:not([data-in~="watch"]),
+body[data-place="recent"] #main-view > [data-in]:not([data-in~="recent"]),
+body[data-place="clipboard"] #main-view > [data-in]:not([data-in~="clipboard"]) {
+  display: none;
+}
+
+/* ------------------------------------------------------------------- dock */
+
+.dock-wrap {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30; /* over the page, under the send bar (40) and toasts (60) */
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 max(14px, env(safe-area-inset-right)) calc(var(--dock-gap) + env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+.dock-wrap > * {
+  pointer-events: auto;
+}
+
+.dock,
+.dock-action {
+  height: var(--dock-h);
+  border-radius: var(--r-pill);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.16), 0 0 0 1px var(--separator);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+}
+
+.dock {
+  position: relative;
+  display: flex;
+  flex: 1;
+  padding: 5px;
+  background: var(--dock-glass);
+}
+
+.dock-item,
+.dock-action {
+  display: grid;
+  align-content: center;
+  justify-content: center;
+  justify-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: color var(--t-fast);
+}
+
+.dock-item {
+  position: relative; /* over the mark */
+  flex: 1 1 0;
+  border-radius: var(--r-pill);
+  color: var(--text-2);
+}
+
+.dock-item:hover {
+  text-decoration: none;
+}
+
+.dock-item[aria-current] {
+  color: var(--text); /* ink, not blue: blue is for the action */
+}
+
+.dock-action {
+  flex: none;
+  min-width: 78px; /* wider with large text */
+  padding: 0 10px;
+  border: 0;
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--dock-glass);
+  color: var(--accent-text);
+}
+
+.dock-action[aria-current] {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+
+.dock-item:active > *,
+.dock-action:active > * {
+  transform: scale(0.94);
+}
+
+.dock-item:focus-visible,
+.dock-action:focus-visible {
+  outline-offset: -4px;
+}
+
+/* The mark slides with a transition, so a second tap can turn it around midway. */
+.dock-mark {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 5px;
+  width: calc((100% - 10px) / 3);
+  border-radius: var(--r-pill);
+  background: var(--mark);
+  transition: transform var(--t-move) var(--spring), opacity var(--t-fast);
+}
+
+.dock[data-count="2"] .dock-mark {
+  width: calc((100% - 10px) / 2);
+}
+
+.dock[data-count="1"] .dock-mark {
+  width: calc(100% - 10px);
+}
+
+.dock[data-at="1"] .dock-mark {
+  transform: translateX(100%);
+}
+
+.dock[data-at="2"] .dock-mark {
+  transform: translateX(200%);
+}
+
+.dock[data-at="none"] .dock-mark {
+  opacity: 0; /* on Recent or Clipboard: no place is current */
+}
+
+/* What's on its way, over the dock. A tap opens its rows. */
+.live-pill {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 28px);
+  height: 44px;
+  padding: 0 16px 0 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--dock-glass);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.16), 0 0 0 1px var(--separator);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+}
+
+.live-pill:active {
+  transform: translateX(-50%) scale(0.97);
+}
+
+.live-pill .device-ring {
+  position: static;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  stroke-width: 7;
+}
+
+#live-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#live-pill-percent {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+#live-pill-percent:empty {
+  display: none;
+}
+
+/* The page scrolls under the dock and ends above it. */
+body.has-dock .app {
+  padding-bottom: calc(var(--dock-h) + 40px + env(safe-area-inset-bottom));
+}
+
+body.has-dock.has-pill .app {
+  padding-bottom: calc(var(--dock-h) + 94px + env(safe-area-inset-bottom));
+}
+
+/* Files waiting to be sent: the send bar takes the dock's place. */
+body.has-send-bar .dock-wrap {
+  display: none;
+}
+
+/* Typing with the keyboard up: what was found needs the room. */
+@media (hover: none) and (pointer: coarse) and (max-height: 620px) {
+  body:has(main input:focus) .dock-wrap {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- top bar */
+
+.topbar {
+  gap: 4px;
+  min-height: 60px;
+  padding-top: max(6px, env(safe-area-inset-top));
+  padding-bottom: 6px;
+}
+
+.topbar .brand,
+.place-title {
+  margin-right: auto;
+}
+
+.place-title {
+  overflow: hidden;
+  font: 650 28px/1.2 var(--font-display);
+  letter-spacing: -0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body:not([data-place="send"]) #connect-button,
+body.is-first-run #connect-button {
+  display: none; /* on first run the card has the one button */
+}
+
+/* ---------------------------------------------------------------- notices */
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-radius: var(--r-card);
+  background: var(--notice);
+  color: var(--text);
+  font-size: 15px;
+}
+
+.notice > :first-child {
+  flex: 1;
+}
+
+.notice .btn {
+  flex: none;
+  min-height: 44px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.connection {
+  width: min(660px, calc(100% - 2 * var(--gutter)));
+  margin: 16px auto 0;
+}
+
+/* Quiet when fine: "Ready" is still announced, but not shown. */
+.connection:not([data-state="offline"]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.connection:not([data-state="offline"]) .btn,
+.connection[data-state="offline"] ~ main .notice {
+  display: none; /* one problem at a time, this one first */
+}
+
+/* ------------------------------------------------------------------- send */
+
+main {
+  max-width: calc(660px + 2 * var(--gutter));
+}
+
+body[data-place="send"] #main-view,
+body[data-place="recent"] #main-view {
+  gap: 24px;
+}
+
+.nearby .notice {
+  margin-bottom: 16px;
+}
+
+.device-grid[data-many] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nearby-empty .btn {
+  margin-bottom: 8px;
+}
+
+body.is-first-run #send-section {
+  display: none;
+}
+
+.send {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.send-cta {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.send-cta .btn {
+  min-height: var(--tap);
+  padding: 0 22px;
+  border-radius: var(--r-pill);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+@media (max-width: 359px) {
+  .send-cta .btn {
+    padding: 0 14px;
+  }
+
+  .send-cta .btn .icon {
+    display: none; /* the words fit, side by side */
+  }
+}
+
+#dropzone {
+  flex: 1;
+  max-width: 320px;
+}
+
+.send:not(.has-chosen):not(.is-shared) #dropzone-clipboard {
+  display: none; /* it needs someone to go to */
+}
+
+.send-bar-inner {
+  max-width: 660px;
+}
+
+.send-more {
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  background: var(--fill);
+  color: var(--text);
+}
+
+.send-for {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 4px;
+  min-height: 44px;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.send .drop-hint {
+  align-self: center;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.send.has-chosen #drop-tip,
+.send.is-shared #drop-tip {
+  display: none;
+}
+
+.send .list {
+  margin-top: 12px;
+}
+
+.send-bar-options:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--separator);
+}
+
+#send-options {
+  max-width: calc(100vw - 16px);
+}
+
+#send-options .menu-item {
+  width: 100%;
+  min-height: 44px;
+}
+
+/* --------------------------------------------------------------- activity */
+
+/* All and Sent are the list of what happened; Received is the files themselves. */
+body[data-place="recent"] #main-view:not([data-show="received"]) > #library,
+body[data-place="recent"] #main-view[data-show="received"] > #history-section,
+body[data-place="recent"] #main-view[data-show="received"] > #recent-none {
+  display: none;
+}
+
+#activity-show,
+#shelf-show {
+  align-self: center;
+  width: min(100%, 430px);
+  height: 40px;
+  margin: 0;
+  background: var(--fill);
+}
+
+#activity-show button,
+#shelf-show button {
+  flex: 1;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#activity-show button[aria-pressed="true"],
+#shelf-show button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+}
+
+@media (prefers-color-scheme: dark) {
+  #activity-show button[aria-pressed="true"],
+  #shelf-show button[aria-pressed="true"] {
+    background: var(--mark); /* raised, so lighter than the track */
+  }
+}
+
+/* A count and one button: one line on a phone too. */
+body[data-place="recent"] #history-section .section-head {
+  flex-wrap: nowrap;
+}
+
+body[data-place="recent"] #history-section .section-tools {
+  width: auto;
+  margin-left: auto;
+}
+
+/* The top bar and the buttons above already say these. */
+body[data-place="recent"] #history-title,
+body[data-place="recent"] #library-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* It clears what was received too, so it's only where both are listed. */
+body[data-place="recent"] [data-show="sent"] #clear-history {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ shelf */
+
+body[data-place="shelf"] main {
+  max-width: calc(860px + 2 * var(--gutter));
+}
+
+.shelf {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 24px;
+}
+
+.shelf-half {
+  min-width: 0;
+}
+
+#shelf-show {
+  display: none;
+}
+
+#shelf-theirs h3 {
+  margin: 0 4px 8px;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+#shelf-theirs section + section {
+  margin-top: 20px;
+}
+
+.shelf .row {
+  min-height: 68px;
+}
+
+/* One control for a row: it covers the row, so a tap anywhere presses it. */
+.row .row-cover,
+.row .row-cover:active {
+  position: static;
+  flex: none;
+  transform: none; /* pressed, it would hold its cover in, and the tap would miss */
+}
+
+.row:has(.row-cover:active) {
+  background: var(--surface-hover);
+}
+
+.row-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.row.is-asleep {
+  opacity: 0.45;
+}
+
+.row-sub.is-missing {
+  white-space: normal;
+}
+
+.row-sub.is-open {
+  color: var(--accent-text);
+}
+
+#shelf-dialog h2 {
+  padding-bottom: 2px;
+  overflow-wrap: anywhere;
+}
+
+#shelf-note {
+  max-width: none;
+  margin: 0;
+}
+
+#shelf-dialog h3 {
+  margin: 18px 4px 8px;
+  font-size: 15px;
+}
+
+#shelf-awake {
+  max-width: none;
+  margin: 10px 4px 0;
+  font-size: 13px;
+}
+
+#shelf-pair {
+  margin-top: 16px;
+}
+
+#shelf-dialog .btn-large {
+  width: 100%;
+  margin-top: 16px;
+}
+
+#shelf-more .list {
+  margin-top: 12px;
+}
+
+@media (max-width: 699px) {
+  .shelf {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  #shelf-show {
+    display: inline-flex;
+    justify-self: center;
+  }
+
+  .shelf[data-show="mine"] [data-half="theirs"],
+  .shelf[data-show="theirs"] [data-half="mine"],
+  .shelf [data-half="theirs"] .section-head {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------ this device */
+
+.sheet-panel {
+  width: min(430px, calc(100vw - 32px));
+  padding: 0 20px 20px;
+  border-radius: var(--r-sheet);
+  background: var(--bg);
+  text-align: left;
+}
+
+.sheet-panel h2 {
+  padding: 22px 48px 18px 0;
+}
+
+.sheet-panel h3 {
+  margin: 20px 4px 8px;
+  font-size: 15px;
+}
+
+.sheet-panel .sheet-close-form {
+  top: 14px;
+  right: 14px;
+}
+
+.sheet-panel .sheet-close {
+  width: 44px;
+  height: 44px;
+  background: var(--fill);
+}
+
+.sheet-panel .me-line {
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.sheet-panel .me-name {
+  min-height: 44px;
+}
+
+.sheet-panel .me-status::before {
+  flex: none;
+}
+
+.sheet-panel .me-status[data-tone="ok"]::before {
+  display: none; /* quiet when fine */
+}
+
+.sheet-panel .row {
+  width: 100%;
+  min-height: 56px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.sheet-panel .row + .row::before {
+  left: 50px;
+}
+
+.sheet-panel button.row,
+.switch-row {
+  cursor: pointer;
+}
+
+.sheet-panel .row > .icon {
+  flex: none;
+  color: var(--text-2);
+}
+
+.sheet-panel .row > .row-title {
+  flex: 1;
+}
+
+.sheet-panel .row .btn {
+  min-height: 44px;
+  background: var(--fill);
+  color: var(--text);
+}
+
+.sheet-panel .footer {
+  gap: 0 14px;
+  padding: 16px 0 0;
+}
+
+.sheet-panel .footer [aria-hidden] {
+  display: none; /* the dots between them: the lines wrap here */
+}
+
+.switch-row input {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  margin: 0;
+  border-radius: var(--r-pill);
+  background: var(--border);
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+
+.switch-row input::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform var(--t-fast) var(--spring);
+}
+
+.switch-row input:checked {
+  background: var(--success);
+}
+
+.switch-row input:checked::before {
+  transform: translateX(20px);
+}
+
+.drag-bar {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  #device-shortcuts {
+    display: none; /* no keyboard to press them on */
+  }
+
+  #activity-show,
+  #shelf-show {
+    height: 50px; /* 44px for a thumb, like the other segmented tabs */
+  }
+}
+
+@media (max-width: 599px) {
+  .sheet-panel {
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - 24px);
+    margin: auto 0 0;
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+    border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  }
+
+  .drag-bar {
+    display: block;
+    width: 100px;
+    height: 24px;
+    margin: 0 auto -16px;
+    touch-action: none;
+  }
+
+  .drag-bar::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 5px;
+    margin: 0 auto;
+    border-radius: var(--r-pill);
+    background: var(--border);
+    transform: translateY(9px);
+  }
+
+  /* The send bar sits where the dock was. */
+  .send-bar {
+    padding: 0 14px calc(var(--dock-gap) + env(safe-area-inset-bottom));
+  }
+}
+
+/* A note shown over an open sheet. */
+.toasts[popover] {
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+
+@media (min-width: 600px) {
+  :root {
+    --dock-gap: 22px;
+    --gutter: 28px;
+  }
+
+  .place-title {
+    font-size: 16px;
+  }
+
+  .device-grid,
+  .device-grid[data-many] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .device-button {
+    padding: 34px 8px 24px;
+  }
+
+  .device-avatar {
+    width: 76px;
+    height: 76px;
+  }
+
+  .device-avatar > .icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .device-ring {
+    width: 86px;
+    height: 86px;
+  }
+
+  #dropzone {
+    flex: none;
+    min-width: 200px;
+  }
+
+  .dock {
+    flex: none;
+  }
+
+  .dock-item {
+    flex: none;
+    width: 124px;
+  }
+
+  .dock-item,
+  .dock-action {
+    grid-auto-flow: column;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+  }
+
+  .dock-action {
+    width: auto;
+    padding: 0 22px;
+  }
+}
+
+/* Short windows (a phone on its side): a slimmer bar. */
+@media (max-height: 480px) {
+  :root {
+    --dock-h: 52px;
+    --dock-gap: 8px;
+  }
+}
+
+/* TV remotes: the focused place has to be plain from the sofa. */
+@media (min-width: 1600px) and (hover: none) {
+  .dock-item:focus,
+  .dock-action:focus {
+    outline: 4px solid var(--text);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-mark,
+  .dock-item,
+  .dock-action {
+    transition: none;
+  }
+}
+
+/* Windows high contrast throws backgrounds away: draw the shape instead. */
+@media (forced-colors: active) {
+  .live-pill,
+  .dock,
+  .dock-action {
+    border: 1px solid ButtonText;
+  }
+
+  .notice,
+  .switch-row input,
+  .device-button {
+    border: 1px solid ButtonText;
+  }
+
+  .device.is-selected .device-button {
+    border: 3px solid Highlight;
+  }
+
+  .switch-row input::before {
+    background: ButtonText;
+  }
+
+  .switch-row input:checked {
+    background: Highlight;
+  }
+
+  #activity-show button[aria-pressed="true"],
+  .dock-item[aria-current] {
+    outline: 2px solid Highlight;
+    outline-offset: -4px;
+  }
+}
+
+@media print {
+  .dock-wrap {
+    display: none;
+  }
+}

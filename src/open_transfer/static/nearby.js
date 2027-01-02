@@ -3,9 +3,9 @@
 // and renaming this device.
 
 import { DIRECT_MAX_BYTES, directSupported, handleSignals, sendDirect } from "./direct.js";
-import { $, ApiError, addHistory, api, copyText, deliveredBytes, formatBytes, formatDuration, guessKind, h, icon, looksSensitive, newUploadId, plural, pushSample, SENSITIVE_REASONS, shouldChunk, sparklineSVG, state, toast, uploadParallel } from "./lib.js";
+import { $, ApiError, addHistory, api, copyText, deliveredBytes, formatBytes, formatDuration, guessKind, h, icon, ignoreTapsOn, looksSensitive, newUploadId, plural, pushSample, SENSITIVE_REASONS, shouldChunk, sparklineSVG, state, toast, uploadParallel } from "./lib.js";
 import { saveThumb } from "./activity.js";
-import { isImage, isVideo, makeThumb, openMenu, openPreview, videoThumb } from "./media.js";
+import { isImage, isVideo, makeThumb, openMenu, openPreview, openSheet, placeMenu, videoThumb } from "./media.js";
 import { notify } from "./notify.js";
 import { collectDropped, zipFiles, zipName } from "./zip.js";
 
@@ -31,8 +31,10 @@ export const mesh = {
   favorites: loadFavorites(), // [{ id, name, form, platform, kind }], first = Alt+1
   quickTarget: null, // device id the quick-send file picker is for
   stagedUrls: new Map(), // staged File -> object URL (thumbnail, preview)
-  queue: [], // sends waiting their turn: { qid, ids, files }
+  queue: [], // sends waiting their turn: { qid, ids, files, id }
   starting: 0, // sends being created right now (they count against the limit)
+  sends: 0, // how many sends this page has made
+  sending: false, // Send was pressed and the app hasn't answered yet
 };
 
 // Two sends at a time; more wait in line (and can be reordered or removed).
@@ -95,8 +97,10 @@ export async function announceSelf() {
 // ----------------------------------------------------------------- state
 
 export async function fetchState() {
+  const { sends } = mesh;
   const headers = mesh.etag ? { "If-None-Match": `"${mesh.etag}"` } : {};
   const result = await api("/api/state", { headers });
+  if (sends !== mesh.sends) return fetchState(); // asked before a send that's here now: it would look lost
   if (!result.notModified) {
     mesh.etag = (result.res.headers.get("ETag") || "").replace(/^W\//, "").replace(/"/g, "") || null;
     mesh.data = result.data;
@@ -198,7 +202,7 @@ export function forgetDirectFile(name) {
 
 // -------------------------------------------------------------- this device
 
-function deviceIcon(d) {
+export function deviceIcon(d) {
   if (d.kind === "browser" && d.form === "computer") return "globe";
   if (d.form === "phone") return "phone";
   if (d.form === "tablet") return "tablet";
@@ -219,49 +223,67 @@ function renderMe() {
   const { me, discovery, host } = mesh.data;
   $("#me-name-text").textContent = me.name;
   $("#me-icon").replaceChildren(icon(deviceIcon({ ...me, kind: me.kind === "owner" ? "app" : "browser" })));
-  const status = $("#me-status");
-  $("#me-allow").hidden = true;
   const network = mesh.data.network || {};
   const cantReach = network.unreachable_by || [];
   // Only a guess: a device that does reach us proves this PC's firewall lets it in.
   const blocked = network.reachable_by ? [] : network.public || [];
   const locked = mesh.data.keys?.locked || [];
   const dropped = mesh.data.keys?.unpaired_by || [];
-  if (me.kind === "owner" && dropped.length) {
-    status.textContent = `${dropped.join(", ")} unpaired this device. Pair again to send to ${dropped.length > 1 ? "them" : "it"}.`;
-    status.dataset.tone = "warn";
-  } else if (me.kind === "owner" && locked.length) {
+  const pairAgain = { label: "Pair again", run: () => openAddDevice({ tab: "enter" }) };
+  const more = { label: "How to fix", run: () => openSheet($("#device-dialog")) };
+  let text;
+  let short = ""; // what's wrong in one sentence, on Send; the rest is in This device
+  let fix = more;
+  let allow = false;
+  if (me.kind !== "owner") {
+    // This page's own hop to its app: TLS with --https, else plain HTTP (unless on this machine).
+    const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+    const hop = location.protocol === "https:" ? " · encrypted (HTTPS)" : local ? "" : " · not encrypted";
+    text = (me.paired ? `Paired with ${host.name}` : `Connected through ${host.name}`) + hop;
+  } else if (dropped.length) {
+    short = `${dropped.join(", ")} unpaired this device.`;
+    text = `${short} Pair again to send to ${dropped.length > 1 ? "them" : "it"}.`;
+    fix = pairAgain;
+  } else if (locked.length) {
     // Their keys are kept, sealed, until the system keystore gives the vault key back.
-    status.textContent = `Couldn’t unlock the pairing with ${locked.join(", ")} (the system keychain didn’t give its key back). Pair again to send to ${locked.length > 1 ? "them" : "it"}.`;
-    status.dataset.tone = "warn";
-  } else if (me.kind === "owner" && cantReach.length) {
+    short = `Couldn’t unlock the pairing with ${locked.join(", ")}.`;
+    text = `Couldn’t unlock the pairing with ${locked.join(", ")} (the system keychain didn’t give its key back). Pair again to send to ${locked.length > 1 ? "them" : "it"}.`;
+    fix = pairAgain;
+  } else if (cantReach.length) {
     // Told by the devices themselves (they hear us, but can't connect).
     const kind = network.public?.length ? "Public" : "Private";
     const blocks = network.blocking_rules || [];
     // Block beats Allow: name the rule (left by a cancelled Windows prompt) and say the button removes it.
-    const fix = blocks.length
+    const how = blocks.length
       ? ` A Windows Firewall rule (“${blocks[0]}”) blocks Open Transfer.`
       : me.platform === "windows"
         ? ` In Windows Security → Firewall, allow Open Transfer on ${kind} networks.`
         : "";
-    status.textContent = `${cantReach.join(", ")} can’t reach this device — usually its firewall.${fix}`;
-    status.dataset.tone = "warn";
-    $("#me-allow").hidden = !network.can_allow;
+    short = `${cantReach.join(", ")} can’t reach this device.`;
+    text = `${cantReach.join(", ")} can’t reach this device — usually its firewall.${how}`;
+    allow = Boolean(network.can_allow);
     $("#me-allow").textContent = blocks.length ? "Remove the block and allow" : "Allow on this network";
-  } else if (me.kind === "owner" && blocked.length) {
+    if (allow) fix = { label: $("#me-allow").textContent, run: allowOnThisNetwork };
+  } else if (blocked.length) {
     // Windows Firewall keeps everyone out on a "Public" network, whatever the app allows.
-    status.textContent = `Other devices may not reach this PC: Windows treats “${blocked[0]}” as a Public network. Set it to Private, and allow Open Transfer on Private networks.`;
-    status.dataset.tone = "warn";
-  } else if (me.kind === "owner") {
-    status.textContent = discovery ? "Visible to nearby devices" : "Not visible to nearby devices — add them by code or address";
-    status.dataset.tone = discovery ? "ok" : "warn";
+    short = "Other devices may not reach this PC.";
+    text = `Other devices may not reach this PC: Windows treats “${blocked[0]}” as a Public network. Set it to Private, and allow Open Transfer on Private networks.`;
+  } else if (discovery) {
+    text = "Visible to nearby devices";
   } else {
-    // This page's own hop to its app: TLS with --https, else plain HTTP (unless on this machine).
-    const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-    const hop = location.protocol === "https:" ? " · encrypted (HTTPS)" : local ? "" : " · not encrypted";
-    status.textContent = (me.paired ? `Paired with ${host.name}` : `Connected through ${host.name}`) + hop;
-    status.dataset.tone = "ok";
+    short = "Not visible to nearby devices.";
+    text = "Not visible to nearby devices — add them by code or address";
+    fix = { label: "Add device", run: () => openAddDevice() };
   }
+  const status = $("#me-status");
+  status.textContent = text;
+  status.dataset.tone = short ? "warn" : "ok";
+  $("#me-allow").hidden = !allow;
+  // On first run the card below already says how to add one.
+  $("#me-notice").hidden = !short || (fix.label === "Add device" && !mesh.data.devices.length);
+  if ($("#me-notice-text").textContent !== short) $("#me-notice-text").textContent = short;
+  $("#me-notice-fix").textContent = fix.label;
+  $("#me-notice-fix").onclick = fix.run;
 }
 
 // -------------------------------------------------------------- favorites
@@ -336,8 +358,10 @@ function activityFor(deviceId) {
   return null;
 }
 
+const isSlow = (d) => d.kind === "app" && d.online && Boolean(d.slow); // for 10 s (mesh.SLOW_AFTER)
+
 function tileStatus(d) {
-  if (!d.online) return { text: "Not nearby", tone: "muted" };
+  if (!d.online) return { text: "Asleep", tone: "muted" };
   const activity = activityFor(d.id);
   if (activity) {
     const { view, job } = activity;
@@ -348,8 +372,10 @@ function tileStatus(d) {
       case "waiting":
         return { text: "Waiting…", tone: "accent", ring: "spin" };
       case "accepted":
+        if (target.reconnecting) return { text: "Reconnecting…", tone: "warning", ring: "spin" };
         return job.state === "running" ? { text: "Sending…", tone: "accent", ring: 0 } : { text: "Accepted", tone: "accent", ring: 0 };
       case "sending":
+        if (target.reconnecting) return { text: "Reconnecting…", tone: "warning", ring: "spin" };
         return { text: `Sending ${pct}%`, tone: "accent", ring: pct };
       case "done":
         if (Date.now() - (job.finishedAt || Date.now()) < 8000) return { text: "Sent", tone: "success", ring: 100 };
@@ -367,6 +393,9 @@ function tileStatus(d) {
   }
   // Heard on the Wi-Fi but not answering: almost always its firewall.
   if (d.reachable === false) return { text: "Can’t connect", tone: "danger" };
+  if (isSlow(d)) return { text: "Slow connection", tone: "warning" };
+  // Paired is the normal case: say nothing. Only where it can be: not for browsers, nor to a visitor.
+  if (state.info.owner && d.kind === "app" && d.paired === false) return { text: "Not paired", tone: "muted" };
   return { text: describe(d), tone: "muted" };
 }
 
@@ -382,24 +411,18 @@ function buildTile(d) {
     h(
       "button",
       { class: "device-button", type: "button", "aria-pressed": "false" },
-      h("span", { class: "device-avatar" }, icon(deviceIcon(d)), ring, h("span", { class: "device-check", "aria-hidden": "true" }, icon("check"))),
+      h("span", { class: "device-avatar" }, icon(deviceIcon(d)), ring, h("span", { class: "device-signal", role: "img", hidden: true }), h("span", { class: "device-check", "aria-hidden": "true" }, icon("check"))),
       h("span", { class: "device-name" }),
       h("span", { class: "device-sub" }),
     ),
-    h("span", { class: "device-badge", title: "Paired", "aria-label": "Paired" }, icon("link")),
     h("span", { class: "device-drop-hint", "aria-hidden": "true" }),
-    h("span", { class: "device-signal", role: "img", hidden: true }),
-    h("button", { class: "icon-btn device-fav", type: "button", "aria-pressed": "false", onclick: () => toggleFavorite(el._device) }, icon("star")),
-    h("button", { class: "icon-btn device-quick", type: "button", hidden: true, onclick: () => quickSend(el.dataset.id) }, icon("send")),
-    h("button", { class: "icon-btn device-more", type: "button", hidden: true, "aria-haspopup": "menu", "aria-expanded": "false", title: "More", onclick: (event) => openDeviceMenu(el, event.currentTarget) }, icon("more")),
+    h("button", { class: "icon-btn device-more", type: "button", "aria-haspopup": "menu", "aria-expanded": "false", title: "More", onclick: (event) => openDeviceMenu(el, event.currentTarget) }, icon("more")),
   );
   const button = el.querySelector(".device-button");
   button.addEventListener("click", () => toggle(el.dataset.id));
   el.addEventListener("contextmenu", (event) => {
-    const more = el.querySelector(".device-more");
-    if (more.hidden) return;
     event.preventDefault();
-    openDeviceMenu(el, { x: event.clientX, y: event.clientY }, more);
+    openDeviceMenu(el, { x: event.clientX, y: event.clientY }, el.querySelector(".device-more"));
   });
   // Drop files straight onto a device to send them to it — the AirDrop gesture.
   // Onto a selected device: to every selected device.
@@ -432,16 +455,31 @@ function buildTile(d) {
   return el;
 }
 
-/** The owner's actions for a device: remove its pairing, or pair with it. */
+/** What you can do with a device; pairing is the owner's. */
 function openDeviceMenu(el, at, opener = at) {
   const d = el._device;
-  const items = d.paired
-    ? [{ label: "Remove pairing", icon: "x", danger: true, run: () => removePairing(d) }]
-    : [{ label: "Pair…", icon: "link", run: () => openAddDevice({ tab: "enter" }) }];
+  const items = [
+    {
+      label: isFavorite(d.id) ? "Remove favourite" : "Favourite",
+      icon: "star",
+      run: () => {
+        toggleFavorite(d); // which moves its tile
+        el.querySelector(".device-more").focus();
+      },
+    },
+  ];
+  if (d.online) items.unshift({ label: "Send files", icon: "send", run: () => quickSend(d.id) });
+  if (state.info.owner && d.kind === "app") {
+    items.push(
+      d.paired
+        ? { label: "Remove pairing", icon: "x", danger: true, run: () => removePairing(d) }
+        : { label: "Pair…", icon: "link", run: () => openAddDevice({ tab: "enter" }) },
+    );
+  }
   openMenu(items, { at, opener, label: `Actions for ${d.name}` });
 }
 
-async function removePairing(d) {
+export async function removePairing(d) {
   const ok = await confirmDialog({
     title: `Remove the pairing with ${d.name}?`,
     text: `${d.name} is told and forgets this device too. Sending will ask to accept again, and transfers aren’t verified until you pair again. History stays.`,
@@ -493,27 +531,14 @@ async function sendDropped(event, ids) {
 function updateTile(el, d) {
   el._device = d;
   const selected = mesh.selected.has(d.id);
-  const favorite = isFavorite(d.id);
   const status = tileStatus(d);
   el.dataset.online = d.online ? "1" : "";
   el.dataset.kind = d.kind;
   el.classList.toggle("is-selected", selected);
   el.classList.toggle("is-offline", !d.online);
   el.classList.toggle("is-paired", Boolean(d.paired));
-  el.classList.toggle("is-favorite", favorite);
   el.dataset.tone = status.tone;
-  const fav = el.querySelector(".device-fav");
-  fav.setAttribute("aria-pressed", String(favorite));
-  fav.setAttribute("aria-label", favorite ? `Remove ${d.name} from favorites` : `Add ${d.name} to favorites`);
-  fav.title = favorite ? "Favorite" : "Add to favorites";
-  const quick = el.querySelector(".device-quick");
-  quick.hidden = !(favorite && d.online);
-  quick.setAttribute("aria-label", `Quick send to ${d.name}`);
-  quick.title = `Send files to ${d.name}`;
-  const more = el.querySelector(".device-more");
-  more.hidden = !(state.info.owner && d.kind === "app");
-  el.classList.toggle("has-menu", !more.hidden);
-  more.setAttribute("aria-label", `More for ${d.name}`);
+  el.querySelector(".device-more").setAttribute("aria-label", `More for ${d.name}`);
   const together = selected ? [...mesh.selected].filter((id) => onlineDevices().some((o) => o.id === id)).length : 0;
   const hint = together > 1 ? `Drop to send to ${together}` : "Drop to send";
   const hintEl = el.querySelector(".device-drop-hint");
@@ -521,10 +546,10 @@ function updateTile(el, d) {
   const button = el.querySelector(".device-button");
   button.disabled = !d.online;
   button.setAttribute("aria-pressed", String(selected));
-  button.setAttribute("aria-label", `${d.name}, ${status.text}${d.paired ? ", paired" : ""}${selected ? ", selected" : ""}`);
+  button.setAttribute("aria-label", `${d.name}, ${status.text}${selected ? ", selected" : ""}`);
   const signal = el.querySelector(".device-signal");
   const rtt = d.kind === "app" && d.online && Number.isFinite(d.rtt) ? d.rtt : null;
-  const level = rtt === null ? null : rtt < 40 ? "good" : rtt < 150 ? "fair" : "slow";
+  const level = rtt === null ? null : isSlow(d) ? "slow" : rtt < 40 ? "good" : "fair";
   signal.hidden = level !== "slow"; // a normal connection (a phone on Wi-Fi is often "fair") needs no warning
   if (rtt !== null) {
     signal.dataset.level = level;
@@ -533,7 +558,7 @@ function updateTile(el, d) {
   }
   button.title = d.reachable === false
     ? `${d.name} is on this Wi-Fi but not answering — usually its firewall. On Windows: set the network to Private and allow Open Transfer on Private networks.`
-    : [d.name, d.address, rtt !== null && `${rtt} ms`].filter(Boolean).join(" · ");
+    : [d.name, describe(d), d.address, rtt !== null && `${rtt} ms`].filter(Boolean).join(" · ");
   const name = el.querySelector(".device-name");
   if (name.textContent !== d.name) name.textContent = d.name;
   const sub = el.querySelector(".device-sub");
@@ -573,20 +598,20 @@ function renderDevices() {
   $("#everyone-count").textContent = plural(online.length, "device");
   $("#nearby-empty").hidden = devices.length > 0;
   grid.hidden = devices.length === 0;
+  grid.toggleAttribute("data-many", devices.length > 4);
+  document.body.classList.toggle("is-first-run", isDeviceMode() && !devices.length); // one card, one button
   $("#nearby-meta").textContent = online.length ? plural(online.length, "device") : "";
   const all = $("#select-all");
-  all.hidden = online.length < 2;
+  all.hidden = online.length < 2 || !mesh.selected.size;
   const allSelected = online.length > 0 && online.every((d) => mesh.selected.has(d.id));
   all.textContent = allSelected ? "Deselect all" : "Select all";
   const owner = mesh.data.me.kind === "owner";
-  const searching = !owner || mesh.data.discovery;
-  $("#nearby-empty-title").textContent = searching ? "Looking for devices…" : "No devices yet";
-  $("#nearby-help").hidden = !searching;
-  $("#nearby-empty-text").textContent = owner
-    ? mesh.data.discovery
-      ? "Open Open Transfer on your other devices — they’ll appear here. Phones without the app can scan this device’s QR code."
-      : "Automatic discovery is off. Use Add device to connect with a code or address."
-    : `Nobody else is here yet. Open Open Transfer on another device, or scan ${mesh.data.host.name}’s QR code with it.`;
+  $("#nearby-help").hidden = owner && !mesh.data.discovery;
+  $("#nearby-empty-text").textContent = !owner
+    ? `Open Open Transfer on another device, or scan ${mesh.data.host.name}’s QR code with it.`
+    : mesh.data.discovery
+      ? "Open the app on another device on this Wi‑Fi, or scan a code."
+      : "Automatic discovery is off. Connect with a code or an address.";
 }
 
 function toggle(id) {
@@ -720,8 +745,7 @@ function setupTextDialog() {
   $("#text-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     try {
-      const file = stageText(input.value, nameInput.value);
-      if (!file) {
+      if (!stageText(input.value, nameInput.value)) {
         $("#text-error").textContent = "Type something first.";
         return;
       }
@@ -730,7 +754,6 @@ function setupTextDialog() {
       input.style.height = "";
       update();
       dialog.close();
-      toast(`Text staged as “${file.name}” — choose who to send to`, { icon: "send" });
     } catch (err) {
       $("#text-error").textContent = err.message;
     }
@@ -738,13 +761,25 @@ function setupTextDialog() {
   update();
 }
 
+/** "Bravo" · "Bravo and Charlie" · "Bravo, Charlie and 2 more". */
+function listed(names) {
+  const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown.join("");
+}
+
 function renderSendBar() {
   const bar = $("#send-bar");
   const files = mesh.staged;
   const ids = [...mesh.selected];
-  bar.hidden = !files.length && !ids.length;
+  const names = ids.map(deviceName);
+  $("#send-for").hidden = !ids.length;
+  $("#send-for-names").textContent = `For ${listed(names)}`;
+  $("#send-section").classList.toggle("has-chosen", ids.length > 0);
+  if (!files.length) ignoreTapsOn(bar);
+  bar.hidden = !files.length; // choosing a device only selects it
   document.body.classList.toggle("has-send-bar", !bar.hidden);
   if (bar.hidden) return;
+  $("#send-photo-options").hidden = !files.some((f) => isImage(f) || isVideo(f));
   renderStagedThumbs(files);
   $("#send-preview").hidden = !stagedMedia().length;
   const size = files.reduce((sum, f) => sum + f.size, 0);
@@ -752,16 +787,10 @@ function renderSendBar() {
     ? files.length === 1
       ? `${files[0].name} · ${formatBytes(size)}`
       : `${plural(files.length, "file")} · ${formatBytes(size)}`
-    : "No files chosen yet";
-  const names = ids.map(deviceName);
-  $("#send-bar-to").textContent = names.length
-    ? `To ${names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : names.join(", ")}`
-    : "Tap the devices to send to";
-  const apps = ids.filter((id) => mesh.data.devices.find((d) => d.id === id)?.kind === "app");
-  $("#send-fast-row").hidden = !apps.length; // browsers never take it: only apps can send plain
-  if (!apps.length) $("#send-fast").checked = false;
+    : "";
+  $("#send-bar-to").textContent = names.length ? `To ${listed(names)}` : "Tap the devices to send to";
   const go = $("#send-go");
-  go.disabled = !files.length || !ids.length;
+  go.disabled = !files.length || !ids.length || mesh.sending;
   go.querySelector("span").textContent = ids.length > 1 ? `Send to ${ids.length}` : "Send";
 }
 
@@ -814,9 +843,29 @@ function renderStagedThumbs(files) {
 async function sendStaged() {
   const ids = [...mesh.selected];
   const files = [...mesh.staged];
-  if (!ids.length || !files.length) return;
+  if (!ids.length || !files.length || mesh.sending) return;
   if (!(await confirmRecipients(ids, files))) return;
-  await startSend(ids, files);
+  const go = $("#send-go");
+  const focused = document.activeElement === go;
+  mesh.sending = true; // off from the first press until the app answers
+  renderSendBar();
+  try {
+    await startSend(ids, files);
+  } finally {
+    mesh.sending = false;
+    renderSendBar();
+    if (focused && !go.disabled) go.focus();
+  }
+}
+
+let lastSend = null;
+
+/** The id of a send. Pressed again because no answer came: the same id, so the app knows it has it. */
+function sendId(ids, files) {
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const to = [...ids].sort();
+  if (!lastSend || !same(lastSend.to, to) || !same(lastSend.files, files)) lastSend = { to, files, id: newUploadId() };
+  return lastSend.id;
 }
 
 function activeSends() {
@@ -827,7 +876,7 @@ function activeSends() {
 function pumpQueue() {
   while (mesh.queue.length && activeSends() < MAX_ACTIVE_SENDS) {
     const next = mesh.queue.shift();
-    startSend(next.ids, next.files, { queued: true, fast: next.fast });
+    startSend(next.ids, next.files, { queued: true, id: next.id });
   }
   renderJobs();
 }
@@ -847,34 +896,42 @@ function removeQueued(qid) {
   renderJobs();
 }
 
-async function startSend(ids, files, { queued = false, fast = $("#send-fast").checked && !$("#send-fast-row").hidden } = {}) {
+/** Offer ``files`` to ``ids``. True once the app has the send (or it waits its turn). */
+async function startSend(ids, files, { queued = false, id = sendId(ids, files) } = {}) {
   if (!queued && (mesh.queue.length || activeSends() >= MAX_ACTIVE_SENDS)) {
-    mesh.queue.push({ qid: ++queueSeq, ids, files, fast });
-    $("#send-fast").checked = false;
+    mesh.queue.push({ qid: ++queueSeq, ids, files, id });
     mesh.staged = [];
     mesh.selected.clear();
     renderDevices();
     renderSendBar();
     renderJobs();
-    toast(`Queued — it starts when one of the ${MAX_ACTIVE_SENDS} sends in progress is done`, { icon: "clock" });
-    return;
+    toast(`Next — it starts when one of the ${MAX_ACTIVE_SENDS} sends in progress is done`, { icon: "clock" });
+    return true;
   }
   mesh.starting += 1;
   let data;
-  try {
-    ({ data } = await api("/api/send", {
+  const ask = () =>
+    api("/api/send", {
       method: "POST",
-      json: { to: ids, files: files.map((f) => ({ name: f.name || "Untitled", size: f.size, mime: f.type || "application/octet-stream" })), ...(fast && { fast }) },
+      json: { id, to: ids, files: files.map((f) => ({ name: f.name || "Untitled", size: f.size, mime: f.type || "application/octet-stream" })) },
+    });
+  try {
+    ({ data } = await ask().catch((err) => {
+      if (err.status) throw err;
+      return ask(); // no answer, but it may have arrived: with the same id it's still one send
     }));
   } catch (err) {
     toast(err.message, { tone: "error", icon: "alert" });
     pumpQueue();
-    return;
+    return false;
   } finally {
     mesh.starting -= 1;
   }
-  const job = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhr: null, finishedAt: 0 };
+  if (lastSend?.id === id) lastSend = null;
+  if (mesh.jobs.has(data.job.id)) return true;
+  const job = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhrs: new Map(), finishedAt: 0 };
   mesh.jobs.set(job.id, job);
+  mesh.sends += 1;
   const picture = files.find((f) => isImage(f) && f.size <= 25_000_000);
   if (picture) {
     makeThumb(picture.url || picture).then((thumb) => {
@@ -884,12 +941,12 @@ async function startSend(ids, files, { queued = false, fast = $("#send-fast").ch
   }
   mesh.staged = [];
   mesh.selected.clear();
-  $("#send-fast").checked = false; // fast is for one send
   mesh.data.outgoing.push(data.job);
   renderDevices();
   renderSendBar();
   renderJobs();
   ctx.requestPoll();
+  return true;
 }
 
 // ---------------------------------------------------------- outgoing jobs
@@ -901,6 +958,10 @@ function serverJob(id) {
 function pumpJobs() {
   for (const job of mesh.jobs.values()) {
     if (job.state === "running") {
+      if (job.paused && serverJob(job.id)?.targets.every((t) => FINAL.has(t.state))) {
+        job.paused = false; // it ended meanwhile: paused for too long, or canceled over there
+        relayDone(job);
+      }
       checkFinished(job);
       continue;
     }
@@ -1001,13 +1062,13 @@ function queueRelay(job) {
     job.relayQueued = true;
     return;
   }
-  Object.assign(job, { relayRunning: true, index: 0, uploaded: 0, fileLoaded: 0 });
+  Object.assign(job, { relayRunning: true, sent: new Set(), index: 0, uploaded: 0, fileLoaded: 0 });
   uploadNext(job);
 }
 
 function relayDone(job) {
   job.relayRunning = false;
-  job.xhr = null;
+  stopUploads(job);
   if (job.relayQueued) {
     job.relayQueued = false;
     queueRelay(job);
@@ -1067,6 +1128,13 @@ function finishJob(job, outcome) {
     if (state.info.owner) saveThumb(job.id, job.thumb);
     else addHistory({ name: title, size: bytes, direction: "send", status: "done", speed: secs ? bytes / secs : 0, samples: (job.samples || []).slice(-30), thumb: job.thumb || undefined });
     window.dispatchEvent(new CustomEvent("ot-history"));
+  } else if (failed.length) {
+    toast(done.length ? `${done.length} of ${targets.length} delivered` : failed[0].reason || `Couldn’t send to ${failed[0].name}`, {
+      tone: "error",
+      icon: "alert",
+      action: { label: "Retry", run: () => retryJob(job) },
+      duration: 6000,
+    });
   } else if (declined.length) {
     toast(declined.length === 1 ? `${declined[0].name} declined — retry to ask again` : `${declined.length} declined — retry to ask again`, {
       tone: "error",
@@ -1094,40 +1162,59 @@ function finishJob(job, outcome) {
   }, 6000);
 }
 
+/** Small files on their way at the same time: on Wi-Fi that answers late, one by one is mostly waiting. */
+const SMALL_AT_ONCE = 3;
+
+function stopUploads(job) {
+  const going = [...job.xhrs.values()];
+  job.xhrs.clear(); // first: what's left here counts as on its way
+  for (const { xhr } of going) xhr.abort();
+  if (going.length) job.fileLoaded = 0; // small files start again; a big one goes on from here
+}
+
 function uploadNext(job) {
-  if (job.state === "finished" || job.paused) return;
-  if (job.index >= job.files.length) {
+  if (job.state === "finished" || job.paused || !job.relayRunning) return;
+  while (job.sent.has(job.index)) job.index += 1; // all before this one are there
+  let index = job.index;
+  while (job.sent.has(index) || job.xhrs.has(index)) index += 1;
+  if (index >= job.files.length) {
+    if (job.xhrs.size) return;
     relayDone(job);
     ctx.requestPoll();
     return;
   }
-  const file = job.files[job.index];
+  const file = job.files[index];
   // Big files go chunk-by-chunk so a Wi-Fi drop loses one 2 MiB piece,
   // not the whole file. Resume continues from the server's byte count.
   if (shouldChunk(file.size)) {
-    uploadNextChunked(job);
+    if (!job.xhrs.size) uploadNextChunked(job); // on its own, when the small ones are there
     return;
   }
   const xhr = new XMLHttpRequest();
-  job.xhr = xhr;
+  const going = { xhr, loaded: 0 };
+  const loaded = (bytes) => {
+    going.loaded = bytes;
+    job.fileLoaded = [...job.xhrs.values()].reduce((n, u) => n + u.loaded, 0);
+  };
+  job.xhrs.set(index, going);
   job.startedAt = job.startedAt || performance.now();
-  job.fileLoaded = 0;
-  xhr.open("PUT", `/api/send/${encodeURIComponent(job.id)}/files/${job.index}`);
+  xhr.open("PUT", `/api/send/${encodeURIComponent(job.id)}/files/${index}`);
   xhr.responseType = "json";
   xhr.timeout = 120000;
   xhr.setRequestHeader("Accept", "application/json");
   xhr.setRequestHeader("Content-Type", "application/octet-stream");
   xhr.upload.addEventListener("progress", (event) => {
     if (!event.lengthComputable) return;
-    job.fileLoaded = event.loaded;
+    if (job.xhrs.get(index) === going) loaded(event.loaded);
     scheduleJobRender();
   });
   xhr.addEventListener("load", () => {
-    job.xhr = null;
+    if (job.xhrs.get(index) !== going) return; // stopped meanwhile
+    job.xhrs.delete(index);
+    loaded(0);
     if (xhr.status === 200) {
+      job.sent.add(index);
       job.uploaded += file.size;
-      job.fileLoaded = 0;
-      job.index += 1;
       uploadNext(job);
     } else if (xhr.response?.error?.code === "no_receivers") {
       relayDone(job); // everyone left is being sent to directly
@@ -1140,19 +1227,19 @@ function uploadNext(job) {
     ctx.requestPoll();
   });
   xhr.addEventListener("error", () => {
+    if (job.xhrs.get(index) !== going) return;
     job.error = "Connection lost. Check your Wi-Fi and try again.";
     relayDone(job);
     toast(job.error, { tone: "error", icon: "alert" });
   });
   xhr.addEventListener("timeout", () => {
+    if (job.xhrs.get(index) !== going) return;
     job.error = "Sending timed out. Check your Wi-Fi and retry.";
     relayDone(job);
     toast(job.error, { tone: "error", icon: "alert" });
   });
-  xhr.addEventListener("abort", () => {
-    job.xhr = null;
-  });
   xhr.send(file);
+  if (job.xhrs.size < SMALL_AT_ONCE) uploadNext(job);
 }
 
 async function uploadNextChunked(job) {
@@ -1180,55 +1267,53 @@ async function uploadNextChunked(job) {
     if (job.state === "finished") return;
     job.uploaded += total;
     job.fileLoaded = 0;
-    job.chunkNote = "";
-    job.index += 1;
+    job.sent.add(job.index);
     uploadNext(job);
   } catch (err) {
     if (err.paused || job.abortChunk.signal.aborted) {
-      if (job.wantCancel || job.state === "finished") return;
-      job.paused = true;
-      job.chunkNote = `Paused at ${Math.floor((job.fileLoaded / Math.max(1, total)) * 100)}% — resume to continue`;
-      scheduleJobRender();
-      return;
+      return; // pauseJob or cancelJob did that
     }
     if (job.state === "finished") return;
     const message = err.message || "Sending failed. Retry to resume where it stopped.";
     job.error = message;
-    job.chunkNote = "";
     relayDone(job);
     if (err.status !== 410) toast(message, { tone: "error", icon: "alert" });
   }
   ctx.requestPoll();
 }
 
-function pauseJob(job) {
-  if (!jobActive(job) || job.paused) return;
+/** Tell the app too: it passes on what it already has, long after the page gave it the last piece. */
+async function setPaused(job, paused) {
+  try {
+    await api(`/api/send/${encodeURIComponent(job.id)}/pause`, { method: "POST", json: { paused } });
+    return job.state !== "finished" && job.paused !== paused;
+  } catch (err) {
+    toast(err.message, { tone: "error", icon: "alert" });
+    return false;
+  }
+}
+
+async function pauseJob(job) {
+  if (!jobActive(job) || job.paused || !(await setPaused(job, true))) return;
   job.paused = true;
-  job.xhr?.abort();
+  stopUploads(job);
   job.abortChunk?.abort();
   scheduleJobRender();
 }
 
-function resumeJob(job) {
-  if (!job.paused) return;
+async function resumeJob(job) {
+  if (!job.paused || !(await setPaused(job, false))) return;
   job.paused = false;
-  job.chunkNote = "";
   scheduleJobRender();
-  if (job.relayRunning) {
-    const file = job.files[job.index];
-    if (file && shouldChunk(file.size)) uploadNextChunked(job);
-    else uploadNext(job);
-  } else {
-    queueRelay(job);
-  }
+  if (job.relayRunning) uploadNext(job);
+  else queueRelay(job);
 }
 
 async function cancelJob(job) {
-  job.wantCancel = true;
   job.state = "finished";
   job.finishedAt = Date.now();
   job.paused = false;
-  job.xhr?.abort();
+  stopUploads(job);
   job.abort?.abort();
   job.abortChunk?.abort();
   try {
@@ -1269,20 +1354,26 @@ async function retryJob(job, onlyTarget = null) {
   // Prefer the server-side retry (fresh offers, same file list) so a decline
   // becomes a new "Accept?" prompt on the other side. Fall back to a brand
   // new send when the job already expired server-side (e.g. after reload).
+  // One id for both, and for pressing Retry again: whatever gets lost, they're asked once.
+  const to = ids.join();
+  if (job.retryTo !== to) Object.assign(job, { retryTo: to, retryId: newUploadId() });
+  const id = job.retryId;
   try {
     const { data } = await api(`/api/send/${encodeURIComponent(job.id)}/retry`, {
       method: "POST",
-      json: { to: ids },
+      json: { id, to: ids },
     });
     const files = job.files;
     mesh.jobs.delete(job.id);
-    const fresh = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhr: null, finishedAt: 0, retried: true, thumb: job.thumb };
+    if (mesh.jobs.has(data.job.id)) return;
+    const fresh = { id: data.job.id, files, targets: ids, state: "waiting", index: 0, uploaded: 0, speed: 0, xhrs: new Map(), finishedAt: 0, retried: true, thumb: job.thumb };
     mesh.jobs.set(fresh.id, fresh);
+    mesh.sends += 1;
     mesh.data.outgoing.push(data.job);
     toast(ids.length === 1 ? `Asking ${deviceName(ids[0])} again…` : `Asking ${ids.length} devices again…`, { icon: "retry" });
   } catch {
-    mesh.jobs.delete(job.id);
-    await startSend(ids, job.files);
+    if (await startSend(ids, job.files, { id })) mesh.jobs.delete(job.id);
+    renderJobs();
     return;
   }
   renderDevices();
@@ -1323,17 +1414,17 @@ const SECURITY_HINT = {
   transport: "Encrypted on each hop (HTTPS, or WebRTC between browsers). The app in between can read it, and a browser trusts its app only as far as the certificate it accepted.",
   plain: "Not encrypted: someone on the same network could read it. Pair the apps, update older ones, or start the app with --https for browsers.",
 };
-const FAST_HINT = "Sent without encryption, because you chose Fast: someone on the same network could read it.";
 
 function pathLabel(path, target) {
   if (path === "via") return `Via ${target.via_name || "its app"}`;
+  if (path !== "direct" && !state.info.owner) return `Via ${mesh.data.host.name}`; // this page's files go through its app
   if (path === "local") return "Via this device";
   return "Direct";
 }
 
 const TARGET_TEXT = {
   offering: "Asking…",
-  waiting: "Waiting for them to accept…",
+  waiting: "Waiting for a yes",
   accepted: "Accepted",
   sending: "Receiving…",
   done: "Delivered",
@@ -1375,19 +1466,28 @@ function renderJobs() {
     const own = Math.min(total, job.uploaded + (job.fileLoaded || 0));
     const done = deliveredBytes(own, view.targets.map((t) => effectiveTarget(job, t)));
     measureSpeed(job, done);
+    const reconnecting = view.targets.some((t) => t.reconnecting);
     let headline;
-    if (job.paused) headline = job.chunkNote || `Paused · ${formatBytes(done)} of ${formatBytes(view.total)}`;
+    if (job.paused) headline = `Paused · ${formatBytes(done)} of ${formatBytes(view.total)}`;
     else if (job.state === "waiting") headline = `${formatBytes(view.total)} · waiting for ${plural(view.targets.filter((t) => t.state === "waiting" || t.state === "offering").length, "answer")}`;
+    else if (reconnecting) headline = `${formatBytes(done)} of ${formatBytes(view.total)} · Reconnecting…`;
     else if (job.state === "running" && (job.relayRunning || done < own)) {
       const eta = job.speed > 0 ? formatDuration((total - done) / job.speed) : "";
       headline = [`${formatBytes(done)} of ${formatBytes(view.total)}`, job.speed > 0 && `${formatBytes(job.speed)}/s`, eta].filter(Boolean).join(" · ");
     } else if (job.state === "running") headline = `${formatBytes(view.total)} · sending directly`;
     else headline = formatBytes(view.total);
+    if (view.targets.length > 1) {
+      const got = view.targets.filter((t) => effectiveTarget(job, t).state === "done").length;
+      const n = view.targets.length;
+      headline = jobActive(job) ? `To ${n} devices · ${got} of ${n} done · ${headline}` : `${got} of ${n} delivered · ${headline}`;
+    }
     const anyWaiting = view.targets.some((t) => t.state === "waiting" || t.state === "offering");
     const anyAccepted = view.targets.some((t) => t.state === "accepted");
     const retryable = view.targets.some((t) => RETRYABLE.has(t.state));
     const active = jobActive(job) && !job.paused;
-    const pausable = job.state === "running" && job.relayRunning && !job.paused;
+    // What goes straight to a browser can't be paused, so then there is no Pause.
+    const straight = [...(job.direct?.values() || [])].some((d) => d.state === "trying" || d.state === "sending");
+    const pausable = job.state === "running" && job.relayRunning && !job.paused && !straight;
     const mainCol = h("div", { class: "row-main" }, h("span", { class: "row-title", title }, title), h("span", { class: "row-sub" }, headline));
     if (job.samples?.length >= 2 && job.state === "running") {
       const spark = sparklineSVG(job.samples);
@@ -1430,7 +1530,8 @@ function renderJobs() {
           const t = effectiveTarget(job, original);
           const pct = t.state === "done" ? 100 : Math.min(100, (t.sent / total) * 100);
           let text = t.state === "sending" ? `${Math.floor(pct)}%` : t.reason && FINAL.has(t.state) && t.state !== "done" ? t.reason : TARGET_TEXT[t.state] || t.state;
-          if (t.direct === "trying") text = "Connecting directly…";
+          if (t.reconnecting) text = "Reconnecting…";
+          else if (t.direct === "trying") text = "Connecting directly…";
           else if (t.direct === "sending") text = `Directly · ${Math.floor(pct)}%`;
           else if (t.direct === "done") text = "Delivered directly";
           const canRetryTarget = RETRYABLE.has(original.state) && onlineDevices().some((d) => d.id === original.id);
@@ -1442,7 +1543,7 @@ function renderJobs() {
             h("span", { class: "job-target-name" }, t.name),
             h(
               "span",
-              { class: "job-target-path", title: [PATH_HINT[path], view.fast && original.security === "plain" ? FAST_HINT : SECURITY_HINT[original.security]].filter(Boolean).join(". ") },
+              { class: "job-target-path", title: [(path === "direct" || state.info.owner) && PATH_HINT[path], SECURITY_HINT[original.security]].filter(Boolean).join(". ") },
               // Declined, or failed before a byte went out: nothing crossed the network to label.
               FINAL.has(original.state) && original.state !== "done" && !original.sent ? "" : pathLabel(path, original) + (SECURITY_LABEL[original.security] || ""),
             ),
@@ -1484,7 +1585,7 @@ function renderJobs() {
           "div",
           { class: "row-main" },
           h("span", { class: "row-title", title }, title),
-          h("span", { class: "row-sub" }, `Queued · ${i + 1} of ${mesh.queue.length} · to ${to.length > 2 ? `${to.length} devices` : to.join(" and ")}`),
+          h("span", { class: "row-sub" }, `Next · ${i + 1} of ${mesh.queue.length} · to ${to.length > 2 ? `${to.length} devices` : to.join(" and ")}`),
         ),
         h(
           "div",
@@ -1503,6 +1604,34 @@ function renderJobs() {
   const sending = [...mesh.jobs.values()].filter(jobActive);
   if (sending.length && !document.title.startsWith("●")) document.title = "Sending · Open Transfer";
   else if (!sending.length && document.title === "Sending · Open Transfer") document.title = "Open Transfer";
+  window.dispatchEvent(new Event("ot-moving"));
+}
+
+/** Everything on its way, for the pill: what to call it when it's the only one, and how far it is. */
+export function moving() {
+  const list = [];
+  const to = (ids, name) => (ids.length === 1 ? name : plural(ids.length, "device"));
+  for (const job of mesh.jobs.values()) {
+    const view = jobActive(job) && serverJob(job.id);
+    if (!view) continue;
+    const targets = view.targets.map((t) => effectiveTarget(job, t)).filter((t) => t.state === "done" || ACTIVE.has(t.state));
+    const waiting = targets.every((t) => t.state === "offering" || t.state === "waiting");
+    const who = to(view.targets, view.targets[0]?.name);
+    list.push({
+      text: job.paused ? "Paused" : waiting ? `Waiting for ${who}` : `Sending to ${who}`,
+      sent: targets.reduce((n, t) => n + (t.state === "done" ? view.total : Math.min(t.sent, view.total)), 0),
+      total: view.total * targets.length,
+      waiting,
+    });
+  }
+  for (const q of mesh.queue) {
+    const size = q.files.reduce((n, f) => n + f.size, 0);
+    list.push({ text: `Next: ${to(q.ids, deviceName(q.ids[0]))}`, sent: 0, total: size * q.ids.length, waiting: true });
+  }
+  for (const s of mesh.data?.incoming || []) {
+    if (s.state === "accepted" || s.state === "receiving") list.push({ text: `From ${s.from.name}`, sent: s.received, total: s.total, waiting: !s.received });
+  }
+  return list;
 }
 
 window.addEventListener("beforeunload", (event) => {
@@ -1538,10 +1667,10 @@ function handleIncoming() {
           tone: "success",
           icon: "check",
           duration: 5000,
-          action: !owner && s.files.length === 1 ? { label: "Save", run: () => saveInboxFile(s.files[0].saved_name || s.files[0].name) } : undefined,
+          action: s.files.length !== 1 ? undefined : isVideo(s.files[0]) ? { label: "Play", run: () => playReceived(s.files[0]) } : owner ? undefined : { label: "Save", run: () => saveInboxFile(s.files[0].saved_name || s.files[0].name) },
         });
         const title = s.files.length === 1 ? s.files[0].saved_name || s.files[0].name : plural(s.files.length, "file");
-        const entry = { name: `${title} — from ${from}`, size: s.total, direction: "receive", status: "done", speed: 0 };
+        const entry = { name: `${title} — from ${from}`, size: s.total, direction: "receive", status: "done", speed: 0, files: s.files.map((f) => f.saved_name || f.name) };
         const picture = s.files.find((f) => isImage(f) && f.size <= 25_000_000);
         const name = picture && (picture.saved_name || picture.name);
         const url = name && (owner ? `/files/${encodeURIComponent(name)}?inline=1` : `/api/inbox/files/${encodeURIComponent(name)}?inline=1`);
@@ -1566,6 +1695,12 @@ function handleIncoming() {
   else if (document.title.startsWith("●")) document.title = "Open Transfer";
 }
 
+function playReceived(f) {
+  const file = { ...f, name: f.saved_name || f.name };
+  const url = `${state.info.owner ? "/files" : "/api/inbox/files"}/${encodeURIComponent(file.name)}`;
+  openPreview([file], 0, { urlFor: (_, inline) => (inline ? `${url}?inline=1` : url) });
+}
+
 function saveInboxFile(name) {
   const a = h("a", { href: `/api/inbox/files/${encodeURIComponent(name)}`, download: name });
   document.body.append(a);
@@ -1582,6 +1717,7 @@ function showNextPrompt() {
     if (current && current.state === "expired") toast(`The transfer from ${current.from.name} expired`, { icon: "alert" });
     if (current && current.state === "canceled") toast(`${current.from.name} canceled`, { icon: "x" });
     mesh.promptId = null;
+    ignoreTapsOn(dialog);
     if (dialog.open) dialog.close();
     if (lastFocus?.isConnected) lastFocus.focus();
     lastFocus = null;
@@ -1662,28 +1798,31 @@ async function decide(accept) {
   } catch (err) {
     toast(err.message, { tone: "error", icon: "alert" });
   }
-  mesh.promptId = null;
-  $("#incoming-dialog").close();
+  // A poll may have moved on to the next request meanwhile: leave that one open.
+  if (mesh.promptId === id) {
+    mesh.promptId = null;
+    ignoreTapsOn($("#incoming-dialog"));
+    $("#incoming-dialog").close();
+  }
   mesh.etag = null;
   ctx.requestPoll();
 }
 
 function renderIncomingRows() {
   const list = $("#incoming-list");
-  const rows = (mesh.data?.incoming || []).filter((s) => ["accepted", "receiving"].includes(s.state) || (s.state === "done" && Date.now() - (mesh.incomingRows.get(s.id)?.doneAt || Date.now()) < 5000));
+  const rows = (mesh.data?.incoming || []).filter((s) => ["accepted", "receiving"].includes(s.state)); // done: it's among the files now
   const keep = new Set();
   for (const s of rows) {
     keep.add(s.id);
     let info = mesh.incomingRows.get(s.id);
     if (!info) {
-      info = { el: h("li", { class: "job is-entering" }), doneAt: 0 };
+      info = { el: h("li", { class: "job is-entering" }) };
       mesh.incomingRows.set(s.id, info);
       list.append(info.el);
     }
-    if (s.state === "done" && !info.doneAt) info.doneAt = Date.now();
-    const pct = s.total ? Math.min(100, (s.received / s.total) * 100) : s.state === "done" ? 100 : 0;
+    const pct = s.total ? Math.min(100, (s.received / s.total) * 100) : 0;
     const title = s.files.length === 1 ? s.files[0].name : plural(s.files.length, "file");
-    const text = s.state === "done" ? `Received from ${s.from.name}` : s.state === "accepted" && !s.received ? `Waiting for ${s.from.name}…` : `${formatBytes(s.received)} of ${formatBytes(s.total)} from ${s.from.name}`;
+    const text = s.state === "accepted" && !s.received ? `Waiting for ${s.from.name}…` : `${formatBytes(s.received)} of ${formatBytes(s.total)} from ${s.from.name}`;
     info.el.dataset.state = s.state;
     info.el.replaceChildren(
       h(
@@ -1700,9 +1839,7 @@ function renderIncomingRows() {
         h(
           "div",
           { class: "row-actions is-visible" },
-          s.state === "done"
-            ? h("span", { class: "status-badge", "aria-label": "Received" }, icon("check"))
-            : h("button", { class: "icon-btn", type: "button", title: "Stop", "aria-label": `Stop receiving ${title}`, onclick: () => stopIncoming(s.id) }, icon("x")),
+          h("button", { class: "icon-btn", type: "button", title: "Stop", "aria-label": `Stop receiving ${title}`, onclick: () => stopIncoming(s.id) }, icon("x")),
         ),
       ),
     );
@@ -1753,7 +1890,7 @@ export function confirmDialog({ title, text, items = [], confirm = "OK" }) {
   dialog.returnValue = "";
   return new Promise((resolve) => {
     confirmAnswer = resolve;
-    if (!dialog.open) dialog.showModal();
+    openSheet(dialog);
   });
 }
 
@@ -1770,8 +1907,8 @@ export async function confirmSensitive(text, { action = "Send" } = {}) {
 
 /** One narrow firewall rule for this app, after Windows asks the owner (UAC). */
 async function allowOnThisNetwork() {
-  const button = $("#me-allow");
-  button.disabled = true;
+  const buttons = [$("#me-allow"), $("#me-notice-fix")];
+  for (const button of buttons) button.disabled = true;
   try {
     const { data } = await api("/api/network/allow", { method: "POST" });
     if (data.result === "allowed") toast("Allowed — other devices can reach this PC now", { tone: "success", icon: "check" });
@@ -1781,7 +1918,7 @@ async function allowOnThisNetwork() {
   } catch (err) {
     toast(err.message, { tone: "error", icon: "alert" });
   } finally {
-    button.disabled = false;
+    for (const button of buttons) button.disabled = false;
   }
 }
 
@@ -1791,7 +1928,7 @@ function setupRename() {
   $("#me-name").addEventListener("click", () => {
     input.value = mesh.data?.me.name || "";
     $("#rename-hint").textContent = mesh.data?.me.kind === "owner" ? "Nearby devices see this name." : "Others see this name while this page is open.";
-    dialog.showModal();
+    openSheet(dialog);
     input.select();
   });
   $("#rename-form").addEventListener("submit", async (event) => {
@@ -1892,7 +2029,7 @@ export function openAddDevice({ tab = "show" } = {}) {
   $("#scan-button").hidden = !canScan();
   $("#pair-error").textContent = "";
   setTab(owner ? tab : "show");
-  if (!dialog.open) dialog.showModal();
+  openSheet(dialog);
 }
 
 function canScan() {
@@ -2193,8 +2330,6 @@ function setupInvites() {
 
 export function initNearby(context) {
   ctx = { ...ctx, ...context };
-  // Toasts sit just above the send bar, which grows when its buttons wrap.
-  new ResizeObserver(([bar]) => document.body.style.setProperty("--send-bar-h", `${bar.target.offsetHeight}px`)).observe($("#send-bar"));
   setupConnectSheet();
   setupRename();
   setupTextDialog();
@@ -2208,6 +2343,7 @@ export function initNearby(context) {
   });
   $("#send-go").addEventListener("click", sendStaged);
   setupQuickSend();
+  setupSendOptions();
   $("#send-preview").addEventListener("click", previewStaged);
   $("#send-clear").addEventListener("click", () => {
     mesh.staged = [];
@@ -2216,7 +2352,10 @@ export function initNearby(context) {
     renderSendBar();
   });
   $("#send-pick").addEventListener("click", () => $("#file-input").click());
-  $("#send-folder")?.addEventListener("click", () => $("#folder-input").click());
+  $("#send-folder")?.addEventListener("click", () => {
+    if (nativeApp()?.pickFolder) nativeApp().pickFolder(); // answers with "ot-folder-picked"
+    else $("#folder-input").click();
+  });
   $("#incoming-accept").addEventListener("click", () => decide(true));
   $("#incoming-decline").addEventListener("click", () => decide(false));
   $("#incoming-dialog").addEventListener("cancel", (event) => event.preventDefault()); // answer, don't dismiss
@@ -2229,6 +2368,44 @@ export function initNearby(context) {
       renderIncomingRows();
     }
   }, 2000);
+}
+
+/** The "…" by Choose files and the one on the send bar open the same menu; the bar's has more in it. */
+function setupSendOptions() {
+  const box = $("#send-options");
+  const openers = [$("#send-more"), $("#send-bar-more")];
+  let opener = null;
+  const close = (focus) => {
+    if (box.hidden) return;
+    box.hidden = true;
+    opener.setAttribute("aria-expanded", "false");
+    if (focus) opener.focus();
+  };
+  for (const button of openers) {
+    button.addEventListener("click", () => {
+      const same = button === opener && !box.hidden;
+      close(true);
+      if (same) return;
+      opener = button;
+      $("#send-bar-options").hidden = button.id !== "send-bar-more";
+      box.hidden = false;
+      placeMenu(box, button);
+      button.setAttribute("aria-expanded", "true");
+      box.querySelector("button").focus();
+    });
+  }
+  // Before what was chosen runs, so a dialog it opens gives the focus back to the "…".
+  box.addEventListener("click", (event) => event.target.closest("button") && close(true), true);
+  document.addEventListener("keydown", (event) => {
+    if (box.hidden || event.key !== "Escape") return;
+    event.preventDefault();
+    close(true);
+  }, true);
+  document.addEventListener("pointerdown", (event) => {
+    if (!box.contains(event.target) && !openers.some((button) => button.contains(event.target))) close(false);
+  });
+  window.addEventListener("resize", () => close(false));
+  new MutationObserver(() => $("#send-bar").hidden && opener?.id === "send-bar-more" && close(false)).observe($("#send-bar"), { attributes: true, attributeFilter: ["hidden"] });
 }
 
 function setupQuickSend() {

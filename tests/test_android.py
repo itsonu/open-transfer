@@ -124,3 +124,24 @@ def test_a_second_answer_or_an_unknown_offer_says_why(
 
 def test_deciding_when_stopped() -> None:
     assert json.loads(android.decide("x", True))["error"] == "stopped"
+
+
+@pytest.mark.parametrize("how", ["accept", "decline", "cancel", "expire"])
+def test_kotlin_hears_when_a_request_is_over(
+    phone: Listener, make_node: NodeFactory, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Answered on any screen, taken back or too late: its notification has to go."""
+    from open_transfer import mesh as mesh_module
+    from tests.test_mesh import wait_for
+
+    alice, job, offer_id = offer_from_the_mac(phone, make_node)
+    assert not [d for n, d in phone.events if n == "offer_over"]
+    assert android._node is not None
+    if how == "cancel":
+        alice("DELETE", f"/api/send/{job}")
+    elif how == "expire":
+        monkeypatch.setattr(mesh_module, "OFFER_TTL", 0.0)
+    else:
+        assert owner(android._node)("POST", f"/api/incoming/{offer_id}/{how}")[0] == 200
+    wait_for(lambda: [d for n, d in phone.events if n == "offer_over"], timeout=5)
+    assert [d for n, d in phone.events if n == "offer_over"] == [{"id": offer_id}]

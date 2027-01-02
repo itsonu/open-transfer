@@ -46,6 +46,18 @@ page can't do by itself.
     `detail: null` on cancel or failure.
   * `openFile(name)` opens `Download/Open Transfer/<name>` in another app through a
     `FileProvider`. Names containing `/` or `\`, or starting with `.`, are refused.
+  * `pickShelf()` opens the system document picker for the Shelf. The app keeps the read
+    permission (`takePersistableUriPermission`), so the files also open after a restart;
+    Python asks `PythonEvents.openFile(uri)` for a new descriptor for each read, and
+    `forgetFile(uri)` gives the permission back when a file leaves the Shelf. The answer is
+    an `ot-shelf-picked` event with `{files}` or `{error}`; nothing on cancel. A file that is
+    only in the cloud comes as a pipe and is refused.
+  * `pickFolder()` opens the system folder picker (`OpenDocumentTree`). The answer is an
+    `ot-folder-picked` event with `{files: [{url, name, mime, size, modified}], missed}`
+    or `{error}`; nothing on cancel. `name` is the path inside the folder, and the page
+    fetches each `url` from the app to build the ZIP. The page's `webkitdirectory` input
+    can't do this: WebView reports it as `MODE_OPEN_MULTIPLE`, like any multi-file input,
+    and takes neither a folder nor relative paths back.
   * `platformInfo()` returns `{"form","model","manufacturer","sdk"}` as JSON.
 * **`<input type=file multiple>`** uses the system document picker
   (`OpenMultipleDocuments`). Downloads of `/files/<name>` open the file directly, since

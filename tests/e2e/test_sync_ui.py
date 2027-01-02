@@ -32,7 +32,7 @@ def two_apps(tmp_path: Path) -> Iterator[tuple[Server, Server]]:
 
 def test_the_sync_sheet(two_apps: tuple[Server, Server], page) -> None:  # type: ignore[no-untyped-def]
     alpha, _bravo = two_apps
-    page.goto(alpha.url)
+    page.goto(alpha.url + "/#clipboard")
     expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
     page.click("#sync-open")
     sheet = page.locator("#sync-dialog")
@@ -79,7 +79,7 @@ def test_the_sheet_works_on_a_phone(two_apps: tuple[Server, Server], browser) ->
     context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
     page = context.new_page()
     try:
-        page.goto(alpha.url)
+        page.goto(alpha.url + "/#clipboard")
         expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
         page.click("#sync-open")
         expect(page.locator("#sync-enabled")).to_be_visible()
@@ -92,7 +92,7 @@ def test_the_sheet_works_on_a_phone(two_apps: tuple[Server, Server], browser) ->
 def test_adding_an_iphone(two_apps: tuple[Server, Server], page) -> None:  # type: ignore[no-untyped-def]
     alpha, _ = two_apps
     call(alpha, "PUT", "/api/sync/policy", {"enabled": True})
-    page.goto(alpha.url)
+    page.goto(alpha.url + "/#clipboard")
     expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
     page.click("#sync-open")
     page.fill("#sync-client-name", "Sam’s iPhone")
@@ -121,7 +121,7 @@ def test_recently_says_who_didnt_take_a_clip(two_apps: tuple[Server, Server], pa
     alpha, _bravo = two_apps
     call(alpha, "PUT", "/api/sync/policy", {"enabled": True})
     call(alpha, "POST", "/api/sync/send", {"text": "hello Bravo"})
-    page.goto(alpha.url)
+    page.goto(alpha.url + "/#clipboard")
     expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
     page.click("#sync-open")
     expect(page.locator("#sync-recent li").first).to_contain_text("Bravo didn’t take it")
@@ -140,7 +140,7 @@ def test_an_old_copy_of_a_device_is_pointed_out(two_apps: tuple[Server, Server],
         route.fulfill(json={**status, "devices": [*status["devices"], old]})
 
     page.route("**/api/sync", with_old_copy)
-    page.goto(alpha.url)
+    page.goto(alpha.url + "/#clipboard")
     expect(page.locator("#clipboard-section")).to_be_visible(timeout=10_000)
     page.click("#sync-open")
     rows = page.locator("#sync-devices li", has_text="Bravo")

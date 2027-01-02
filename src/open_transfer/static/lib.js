@@ -431,21 +431,55 @@ export async function api(path, { method = "GET", json, headers = {}, timeout = 
 
 // ------------------------------------------------------------------ toasts
 
-export function toast(message, { tone = "info", icon: iconName, action, duration = 3200 } = {}) {
+let closed = null; // where something just was, and until when taps there are ignored
+
+/** Call before hiding ``el``: the second tap of a double tap mustn't press what was behind it. */
+export function ignoreTapsOn(el) {
+  const spot = el.getBoundingClientRect();
+  if (spot.width) closed = { spot, until: performance.now() + 400 };
+}
+
+window.addEventListener(
+  "click",
+  (event) => {
+    // detail 0: a key or a script pressed it, not a finger.
+    if (!closed || !event.detail || event.timeStamp > closed.until) return;
+    const { left, right, top, bottom } = closed.spot;
+    const { clientX: x, clientY: y } = event;
+    if (x < left || x > right || y < top || y > bottom) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  },
+  true,
+);
+
+let waiting = []; // notices that came while one with Undo was up
+
+/** One notice at a time: a new one takes the old one's place, but waits for one with Undo. */
+export function toast(message, options = {}) {
+  const { tone = "info", icon: iconName, action, duration = 3200 } = options;
   const host = $("#toasts");
-  while (host.children.length >= 3) host.firstElementChild.remove();
+  const undo = (a) => a?.label === "Undo";
+  if (host.querySelector(".toast.has-undo:not(.is-leaving)")) {
+    // At most two more with Undo: after 30 seconds a file can't come back.
+    const undos = [...waiting, [message, options]].filter(([, o]) => undo(o.action)).slice(-2);
+    waiting = undo(action) ? undos : [...undos, [message, options]];
+    return;
+  }
   let timer = 0;
   let gone = false;
   const close = () => {
-    if (gone) return;
+    if (gone || !el.isConnected) return; // or another took its place
     gone = true;
     clearTimeout(timer);
     el.classList.add("is-leaving");
     setTimeout(() => el.remove(), 260);
+    const next = waiting.shift();
+    if (next) toast(...next);
   };
   const el = h(
     "div",
-    { class: "toast", role: tone === "error" ? "alert" : "status", dataset: { tone } },
+    { class: `toast${undo(action) ? " has-undo" : ""}`, role: tone === "error" ? "alert" : "status", dataset: { tone } },
     iconName && icon(iconName),
     h("span", { class: "toast-text" }, message),
     action &&
@@ -462,7 +496,13 @@ export function toast(message, { tone = "info", icon: iconName, action, duration
         action.label,
       ),
   );
-  host.append(el);
+  host.replaceChildren(el);
+  if (host.showPopover && document.querySelector("dialog[open]")) {
+    // Over the sheet, not behind it. (Older browsers: behind it, as before.)
+    if (host.popover) host.hidePopover();
+    host.popover = "manual";
+    host.showPopover();
+  }
   const arm = () => {
     timer = setTimeout(close, duration);
   };
@@ -470,7 +510,6 @@ export function toast(message, { tone = "info", icon: iconName, action, duration
   el.addEventListener("mouseleave", arm);
   el.addEventListener("focusin", () => clearTimeout(timer));
   arm();
-  return close;
 }
 
 // --------------------------------------------------------------- clipboard

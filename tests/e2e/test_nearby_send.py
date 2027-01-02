@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import more_ways
 from tests.e2e.test_devices_ui import tile
 from tests.e2e.test_ui import Server, sync_api
 
@@ -143,18 +144,21 @@ def test_favorite_devices_come_first_and_are_remembered(devices: list[Server], p
     page.goto(alpha.url)
     expect(tile(page, "Charlie")).to_be_visible(timeout=10_000)
     assert grid_names(page) == ["Bravo", "Charlie"]
-    star = tile(page, "Charlie").locator(".device-fav")
-    expect(star).to_have_attribute("aria-pressed", "false")
-    expect(star).to_have_attribute("aria-label", "Add Charlie to favorites")
-    star.click()
-    expect(star).to_have_attribute("aria-pressed", "true")
+    more = tile(page, "Charlie").locator(".device-more")
+    expect(more).to_have_attribute("aria-label", "More for Charlie")
+    more.click()
+    expect(tile(page, "Charlie")).not_to_have_class(re.compile(r"\bis-selected\b"))
+    expect(page.get_by_role("menuitem")).to_have_text(["Send files", "Favourite", "Pair…"])
+    page.get_by_role("menuitem", name="Favourite").click()
     expect(page.locator("#device-grid .device").first).to_contain_text("Charlie")
+    expect(more).to_be_focused()  # its tile moved, the focus went with it
     page.reload()
     expect(tile(page, "Charlie")).to_be_visible(timeout=10_000)
     assert grid_names(page) == ["Charlie", "Bravo"]
     saved = json.loads(page.evaluate("localStorage.getItem('ot-favorites')"))
     assert [f["name"] for f in saved] == ["Charlie"]
-    tile(page, "Charlie").locator(".device-fav").click()
+    tile(page, "Charlie").locator(".device-more").click()
+    page.get_by_role("menuitem", name="Remove favourite").click()
     expect(page.locator("#device-grid .device").first).to_contain_text("Bravo")
 
 
@@ -165,10 +169,10 @@ def test_quick_send_to_a_favorite_skips_the_send_bar(
     page.goto(alpha.url)
     second_page.goto(bravo.url)
     expect(tile(page, "Bravo")).to_be_visible(timeout=10_000)
-    expect(tile(page, "Bravo").locator(".device-quick")).to_be_hidden()  # favorites only
-    tile(page, "Bravo").locator(".device-fav").click()
-    quick = tile(page, "Bravo").locator(".device-quick")
-    expect(quick).to_have_attribute("aria-label", "Quick send to Bravo")
+    tile(page, "Bravo").locator(".device-more").click()
+    page.get_by_role("menuitem", name="Favourite").click()
+    tile(page, "Bravo").locator(".device-more").click()
+    quick = page.get_by_role("menuitem", name="Send files")
     sample = tmp_path / "quick.txt"
     sample.write_text("fast")
     with page.expect_file_chooser() as chooser:
@@ -221,12 +225,11 @@ def test_device_grid_fits_phones_tablets_and_desktops(
             assert box, button
             assert box["width"] >= 96, box
             assert box["height"] >= 44, box
-        star = tile(pg, "Bravo").locator(".device-fav")
-        if touch:  # no hover on touch screens: the star is always there
-            expect(star).to_be_visible()
-            box = star.bounding_box()
-            assert box, star
-            assert min(box["width"], box["height"]) >= 32, box
+        more = tile(pg, "Bravo").locator(".device-more")
+        expect(more).to_be_visible()  # always there, not only on hover
+        box = more.bounding_box()
+        assert box, more
+        assert min(box["width"], box["height"]) >= 44, box
         # The send bar never covers the last thing on the page.
         sample = tmp_path / "staged.txt"
         sample.write_text("x")
@@ -234,7 +237,7 @@ def test_device_grid_fits_phones_tablets_and_desktops(
         expect(pg.locator("#send-bar")).to_be_visible()
         pg.evaluate("window.scrollTo(0, document.scrollingElement.scrollHeight)")
         bar_top = pg.locator("#send-bar").bounding_box()["y"]
-        last = pg.locator("main .view:not([hidden]) > section:not([hidden])").last.bounding_box()
+        last = pg.locator("main .view:not([hidden]) > section:visible").last.bounding_box()
         assert last["y"] + last["height"] <= bar_top + 1, (last, bar_top)
         # Every send-bar button fits: the bar is fixed, so one past the edge doesn't scroll.
         for button in pg.locator("#send-bar button:visible").all():
@@ -355,11 +358,16 @@ def test_a_chosen_video_can_be_looked_at_before_it_is_sent(
 
     page.set_input_files("#file-input", str(note))
     expect(page.locator("#send-bar")).to_be_visible()
+    page.click("#send-bar-more")
+    expect(page.locator("#send-pick")).to_be_visible()
     expect(page.locator("#send-preview")).to_be_hidden()  # nothing to look at in a text file
+    page.keyboard.press("Escape")
+    expect(page.locator("#send-options")).to_be_hidden()
+    expect(page.locator("#send-bar")).to_be_visible()  # Esc closed the menu, not the send
 
     page.set_input_files("#file-input", str(film))
     expect(page.locator("#send-bar-thumbs .staged-video")).to_have_count(1)
-    page.get_by_role("button", name="Preview").click()
+    more_ways(page, "#send-preview")
     expect(page.locator("#preview-dialog")).to_be_visible()
     expect(page.locator("#preview-title")).to_have_text("Holiday in Goa.mp4")
     page.keyboard.press("Escape")

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_first_screen_a11y import LOW_CONTRAST, SMALL_TARGETS
 from tests.e2e.test_ui import Server, _start, sync_api
 
@@ -32,6 +33,7 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     other.goto(bravo.url)
     device = page.locator(".device", has_text="Bravo")
     device.wait_for()
+    open_place(page, "received")
     page.locator(".file-row").first.wait_for()
     yield "the file list", "body"
     page.locator(".row-more").first.click()
@@ -45,17 +47,47 @@ def walk(page, other, alpha: Server, bravo: Server) -> Iterator[tuple[str, str]]
     )
     device.locator(".device-button").click()
     yield "the send bar", "#send-bar"
+    page.click("#send-bar-more")
+    yield "more ways to send", "#send-options"
     page.click("#send-text")
     yield "the text dialog", "#text-dialog"
     page.keyboard.press("Escape")
     page.click("#send-go")
     other.locator("#incoming-dialog[open]").wait_for()
     yield "an offer to accept", "#incoming-dialog"  # measured on the other device's page
+    page.locator("#live-pill").wait_for()
+    yield "the pill", "#dock"
+    open_place(page, "recent")
     page.locator("#job-list .job").first.wait_for()
     yield "a transfer card", "#job-list"
     other.locator("#incoming-accept").click()
     page.get_by_role("button", name="Dismiss 2 files").wait_for()
     yield "a finished transfer", "body"
+    page.click("#device-button")
+    yield "this device", "#device-dialog"
+    page.keyboard.press("Escape")
+    open_place(page, "shelf")
+    page.locator("#shelf-section").wait_for()
+    yield "an empty Shelf", "body"
+    code = page.evaluate("fetch('/api/pair/open', {method: 'POST'}).then(r => r.json())")["code"]
+    other.evaluate(
+        "(body) => fetch('/api/pair', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+        " body: JSON.stringify(body)})",
+        {"code": code, "address": alpha.url.removeprefix("http://")},
+    )
+    page.evaluate(
+        "fetch('/api/shelf', {method: 'POST', headers: {'Content-Type': 'application/json'},"
+        " body: JSON.stringify({name: 'report.pdf'})})"
+    )
+    page.locator("#shelf-mine .row").click()
+    yield "who can open a Shelf file", "#shelf-dialog"
+    page.locator("#shelf-devices input").check()
+    page.keyboard.press("Escape")
+    yield "my Shelf", "body"
+    open_place(other, "shelf")
+    other.locator("#shelf-theirs .row").wait_for()
+    yield "a file on another device", "body"
+    open_place(page, "send")
     page.click("#connect-button")
     yield "the add-device sheet", "#connect-dialog"
     page.locator("#connect-tabs [data-tab=enter]").click()
@@ -69,7 +101,8 @@ def screens(browser, devices: list[Server], scheme: str, **context):  # type: ig
     steps = walk(mine.new_page(), theirs.new_page(), alpha, bravo)
     for label, sel in steps:
         # the offer is on the other device's page, the rest on the first
-        screen = (theirs if label == "an offer to accept" else mine).pages[0]
+        there = label in ("an offer to accept", "a file on another device")
+        screen = (theirs if there else mine).pages[0]
         screen.evaluate(  # let dialogs finish growing in, or they measure a little small
             "Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().iterations < Infinity).map((a) => a.finished.catch(() => 0)))"
         )
@@ -107,7 +140,8 @@ def test_the_keyboard_always_shows_where_it_is(browser, devices: list[Server]) -
     alpha = devices[0]
     (alpha.root / "report.pdf").write_bytes(b"%PDF-1.4 " + b"x" * 3000)
     page = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
-    page.goto(alpha.url)
+    page.goto(alpha.url + "/#recent")
+    open_place(page, "received")
     page.locator(".file-row").first.wait_for()
     missing: list[str] = []
 

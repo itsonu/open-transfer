@@ -94,7 +94,7 @@ object Notifications {
             ?: context.getString(R.string.someone)
         val count = offer.optJSONArray("files")?.length() ?: 0
         val size = Formatter.formatShortFileSize(context, offer.optLong("total"))
-        val id = 1000 + (offer.optString("id").hashCode() and 0x7fffffff) % 1_000_000
+        val id = offerNotification(offer.optString("id"))
         val notification = NotificationCompat.Builder(context, CHANNEL_OFFERS)
             .setSmallIcon(R.drawable.ic_stat_transfer)
             .setColor(ContextCompat.getColor(context, R.color.brand))
@@ -110,8 +110,17 @@ object Notifications {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
-        NotificationManagerCompat.from(context).notify(id, notification)
         shownOffers.add(id)
+        NotificationManagerCompat.from(context).notify(id, notification)
+    }
+
+    private fun offerNotification(offer: String): Int =
+        1000 + (offer.hashCode() and 0x7fffffff) % 1_000_000
+
+    /** This request is over: nothing is left to answer. */
+    fun clearOffer(context: Context, offer: String) {
+        val id = offerNotification(offer)
+        if (shownOffers.remove(id)) NotificationManagerCompat.from(context).cancel(id)
     }
 
     private fun decision(context: Context, offer: JSONObject, id: Int, accept: Boolean): PendingIntent {

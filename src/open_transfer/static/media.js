@@ -68,18 +68,21 @@ export function videoThumb(url, file) {
 
 // -------------------------------------------------------------- preview
 
-const preview = { files: [], index: 0, urlFor: null, trigger: null, controller: null };
+const preview = { files: [], index: 0, urlFor: null, trigger: null, controller: null, otherWay: null, paused: null, start: false };
 
 /**
  * Show ``files[index]`` full screen. ``urlFor(file, inline)`` gives its URL;
- * ← and → step through ``files`` (wrapping), Esc closes.
+ * ← and → step through ``files`` (wrapping); Esc or Back closes. A video or audio file
+ * starts playing. ``otherWay(file)`` is offered when this browser can't play it:
+ * ``{ label, icon, run }`` or null (then: save it). ``paused(file)`` says why a file that
+ * is read from another device can't be read right now: it's shown until that's over.
  */
-export function openPreview(files, index, { urlFor, trigger = document.activeElement } = {}) {
+export function openPreview(files, index, { urlFor, trigger = document.activeElement, otherWay = () => null, paused = null } = {}) {
   if (!files.length) return;
-  Object.assign(preview, { files, index, urlFor, trigger });
+  Object.assign(preview, { files, index, urlFor, trigger, otherWay, paused, start: true });
   const dialog = $("#preview-dialog");
   showPreview();
-  if (!dialog.open) dialog.showModal();
+  openSheet(dialog);
   requestAnimationFrame(() => $("#preview-close").focus());
 }
 
@@ -103,6 +106,7 @@ function showPreview() {
   save.href = preview.urlFor(file, false);
   save.setAttribute("download", file.name);
   save.setAttribute("aria-label", `Save ${file.name}`);
+  save.removeAttribute("aria-disabled"); // that was the one before
   for (const id of ["#preview-prev", "#preview-next"]) $(id).hidden = preview.files.length < 2;
   const stage = $("#preview-stage");
   stage.dataset.kind = kind || "none";
@@ -116,6 +120,9 @@ function showPreview() {
       h("div", { class: "preview-none" }, icon("file"), h("p", {}, "No preview for this kind of file."), h("a", { class: "btn btn-tinted", href: save.href, download: file.name }, icon("download"), h("span", {}, "Save"))),
     );
   }
+  // Opened by a tap: play. Asked for in the tap itself, or phones refuse. Stepping past files plays nothing.
+  if (preview.start) stage.querySelector("video, audio")?.play().catch(() => {});
+  preview.start = false;
 }
 
 /**
@@ -126,20 +133,71 @@ function playable(video, file, saveHref) {
   const cant = () => {
     if (!video.isConnected) return;
     video.removeAttribute("src"); // stop fetching it
+    const other = preview.otherWay(file);
     video.replaceWith(
       h(
         "div",
         { class: "preview-none", role: "alert" },
         icon("video"),
         h("p", {}, "This browser can’t play this video."),
-        ext(file.name) === "mkv" && h("p", { class: "muted" }, "MKV videos often play in Chrome or Edge, not in Safari. Or save it and watch it in another app."),
+        ext(file.name) === "mkv" && h("p", { class: "muted" }, "MKV videos often play in Chrome or Edge, not in Safari."),
+        other && h("button", { class: "btn btn-primary", type: "button", onclick: other.run }, icon(other.icon), h("span", {}, other.label)),
         h("a", { class: "btn btn-tinted", href: saveHref, download: file.name }, icon("download"), h("span", {}, "Save")),
       ),
     );
   };
-  video.addEventListener("error", cant);
+  if (preview.paused) carriesOn(video, file, cant);
+  else video.addEventListener("error", cant);
   video.addEventListener("loadedmetadata", () => video.videoWidth || cant());
   return video;
+}
+
+/** ``media`` plays from another device: when that one stops answering it waits, then goes on. */
+function carriesOn(media, file, cant) {
+  const { paused } = preview;
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  let at = 0; // where it was: an error forgets it
+  let busy = false;
+  let tries = 0;
+  let note = null;
+  const clear = () => {
+    note?.remove();
+    note = null;
+    media.hidden = false;
+  };
+  media.addEventListener("timeupdate", () => {
+    if (media.error || !media.currentTime) return;
+    at = media.currentTime;
+    if (media.readyState > 2) tries = 0;
+  });
+  media.addEventListener("seeking", () => media.currentTime && (at = media.currentTime));
+  const check = async () => {
+    if (busy) return;
+    busy = true;
+    const stuck = () => media.isConnected && (media.error || (media.readyState < 3 && !media.ended));
+    while (stuck()) {
+      const why = await paused(file);
+      if (!media.isConnected) return;
+      if (why && !note) {
+        note = h("div", { class: "preview-none", role: "status" }, icon("pause"), h("p", {}, why), h("p", { class: "muted" }, "It carries on by itself."));
+        media.hidden = true;
+        media.after(note);
+      } else if (!why && (note || media.error)) {
+        if (!note && (!at || tries++ > 2)) return void cant(); // it can be read, but not played
+        clear();
+        const url = media.src;
+        media.src = url; // start over: what it was waiting for is gone
+        media.currentTime = at;
+        media.play().catch(() => {});
+      }
+      await wait(2000);
+    }
+    clear();
+    busy = false;
+  };
+  media.addEventListener("playing", clear); // it may go on without our help
+  media.addEventListener("error", check);
+  media.addEventListener("waiting", () => setTimeout(check, 2000));
 }
 
 async function showText(stage, file, signal) {
@@ -157,10 +215,48 @@ async function showText(stage, file, signal) {
   }
 }
 
-function closePreview() {
+export function closePreview() {
   const dialog = $("#preview-dialog");
   if (dialog.open) dialog.close();
 }
+
+// Dialogs that Back closes, the topmost last. Opening one adds a step to the page's history.
+const sheets = [];
+
+/** Closing one takes its step back, a moment later. While that is on its way: a promise. */
+export let leaving = null;
+
+function stepBack() {
+  leaving = new Promise((done) => window.addEventListener("popstate", done, { once: true })).then(() => {
+    leaving = null;
+  });
+  history.back();
+}
+
+/** Show ``dialog`` over the page; a phone's Back closes it (the topmost first), not the app. */
+export function openSheet(dialog) {
+  if (dialog.open) return;
+  if (leaving) return void leaving.then(() => openSheet(dialog)); // or that late step back would close this one
+  dialog.showModal();
+  if (dialog.id === "preview-dialog") window.OpenTransferAndroid?.darkBars?.(true); // not two light strips around it
+  if (sheets.includes(dialog)) return; // reopened before its "close" arrived: it still has its step
+  sheets.push(dialog);
+  history.pushState({ sheet: dialog.id }, "");
+  if (dialog.dataset.sheet) return;
+  dialog.dataset.sheet = "1";
+  dialog.addEventListener("close", () => {
+    const at = sheets.indexOf(dialog);
+    if (at < 0 || dialog.open) return; // Back closed it, step and all; or it's open again
+    sheets.splice(at, 1);
+    const back = () => history.state?.sheet === dialog.id && stepBack();
+    if (leaving) leaving.then(back);
+    else back();
+  });
+}
+
+window.addEventListener("popstate", () => {
+  while (sheets.length && sheets.at(-1).id !== history.state?.sheet) sheets.pop().close();
+});
 
 function setupPreview() {
   const dialog = $("#preview-dialog");
@@ -178,6 +274,7 @@ function setupPreview() {
     if (event.target === dialog || event.target.id === "preview-stage") closePreview();
   });
   dialog.addEventListener("close", () => {
+    window.OpenTransferAndroid?.darkBars?.(false);
     preview.controller?.abort();
     $("#preview-stage").replaceChildren(); // stop any video or audio
     if (preview.trigger?.isConnected) preview.trigger.focus();
@@ -216,6 +313,14 @@ export function openMenu(items, { at, opener = at, label = "File actions" } = {}
     ),
   );
   el.hidden = false;
+  placeMenu(el, at);
+  if (menu.opener) menu.opener.setAttribute("aria-expanded", "true");
+  menu.scrollY = scrollY;
+  el.querySelector("[role=menuitem]")?.focus();
+}
+
+/** Put a menu under ``at`` (an element, or ``{ x, y }``), or over it when there's no room. */
+export function placeMenu(el, at) {
   const box = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
   const width = el.offsetWidth;
   const height = el.offsetHeight;
@@ -224,9 +329,6 @@ export function openMenu(items, { at, opener = at, label = "File actions" } = {}
   const top = below + height > innerHeight - 8 ? Math.max(8, box.top - height - 4) : below;
   el.style.left = `${left}px`;
   el.style.top = `${top}px`;
-  if (menu.opener) menu.opener.setAttribute("aria-expanded", "true");
-  menu.scrollY = scrollY;
-  el.querySelector("[role=menuitem]")?.focus();
 }
 
 function closeMenu(restoreFocus = true) {

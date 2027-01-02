@@ -253,6 +253,22 @@ window.OpenTransferAndroid = {
 KEEP_PLACE = "Keep where photos and videos were taken"
 
 
+def open_keep_place(page) -> None:  # type: ignore[no-untyped-def]
+    """The switch is in the send bar's "…", and only when a photo or video is going out."""
+    page.set_input_files(
+        "#file-input", {"name": "plan.pdf", "mimeType": "application/pdf", "buffer": b"x"}
+    )
+    page.click("#send-bar-more")
+    expect(page.locator("#send-pick")).to_be_visible()
+    expect(page.get_by_label(KEEP_PLACE)).to_be_hidden()
+    page.keyboard.press("Escape")
+    page.set_input_files(
+        "#file-input", {"name": "beach.jpg", "mimeType": "image/jpeg", "buffer": b"x"}
+    )
+    page.click("#send-bar-more")
+    expect(page.get_by_label(KEEP_PLACE)).to_be_visible()
+
+
 def android_answers(page, allowed: bool) -> None:  # type: ignore[no-untyped-def]
     page.evaluate(
         "(a) => { window.__place = a; window.dispatchEvent(new Event('ot-media-location')); }",
@@ -263,6 +279,7 @@ def android_answers(page, allowed: bool) -> None:  # type: ignore[no-untyped-def
 def test_photos_keep_where_they_were_taken_once_android_allows(page, devices: list[Server]) -> None:  # type: ignore[no-untyped-def]
     page.add_init_script(PLACE_BRIDGE)
     page.goto(devices[0].url)
+    open_keep_place(page)
     switch = page.get_by_label(KEEP_PLACE)
     expect(switch).not_to_be_checked()
     switch.click()
@@ -278,6 +295,7 @@ def test_photos_keep_where_they_were_taken_once_android_allows(page, devices: li
 def test_limited_photo_access_says_what_keeps_them(page, devices: list[Server]) -> None:  # type: ignore[no-untyped-def]
     page.add_init_script(PLACE_BRIDGE)
     page.goto(devices[0].url)
+    open_keep_place(page)
     page.get_by_label(KEEP_PLACE).click()
     android_answers(page, False)
     expect(page.locator(".toast", has_text="Allow all")).to_be_visible()

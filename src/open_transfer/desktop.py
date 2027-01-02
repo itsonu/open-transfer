@@ -268,6 +268,11 @@ def wait_until_quit(url: str, folder: Path, open_url: Callable[[str], object]) -
 
 
 def _mac_running_dialog(message: str, url: str, open_url: Callable[[str], object]) -> bool:
+    import signal
+
+    with contextlib.suppress(ValueError, OSError):  # not on the main thread
+        # Killed while it waits: subprocess.run then takes the dialog down too.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     failures = 0
     while failures < 3:
         started = time.monotonic()
@@ -481,6 +486,8 @@ class WindowApp:
         self.window = window
         events = window.events
         _subscribe(events, "initialized", self._on_initialized)
+        if sys.platform == "darwin":
+            _subscribe(events, "before_show", _allow_full_screen)
         _subscribe(events, "loaded", self._on_loaded)
         _subscribe(events, "closing", self._on_closing)
         _subscribe(events, "closed", self.closed.set)
@@ -627,6 +634,14 @@ def _enable_downloads(webview: Any) -> None:
             settings["ALLOW_DOWNLOADS"] = True
 
 
+def _allow_full_screen() -> None:
+    """macOS: let a video fill the screen (off in a WKWebView unless asked for)."""
+    with contextlib.suppress(Exception):  # macOS 12.3 or later
+        cocoa = importlib.import_module("webview.platforms.cocoa")
+        for view in cocoa.BrowserView.instances.values():
+            view.webview.configuration().preferences().setElementFullscreenEnabled_(True)
+
+
 class _Stopper:
     """Stop the node once, off the GUI thread, waiting a bounded time."""
 
@@ -691,6 +706,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             background.spawn("--background", *[a for a in raw if a != "--no-window"])
 
 
+_activity: Any = None  # held for as long as the app runs: letting go ends it
+
+
+def _stay_awake() -> None:
+    """Ask macOS not to slow the app, even mid-transfer, once its window is hidden (App Nap)."""
+    global _activity
+    if sys.platform == "darwin":
+        with contextlib.suppress(Exception):  # no pyobjc: run from source without a window
+            process = importlib.import_module("Foundation").NSProcessInfo.processInfo()
+            # NSActivityUserInitiatedAllowingIdleSystemSleep: the Mac itself may still sleep.
+            _activity = process.beginActivityWithOptions_reason_(0x00EFFFFF, "Sharing files")
+
+
 def _start_node(config: Config) -> Node:
     from open_transfer.node import Node
 
@@ -705,6 +733,7 @@ def _start_node(config: Config) -> Node:
     except OSError as exc:
         node.stop()
         raise _StartError(f"Open Transfer couldn't start sharing: {exc}") from exc
+    _stay_awake()
     return node
 
 
@@ -799,13 +828,18 @@ def _serve_background(config: Config, lock: InstanceLock, argv: Sequence[str]) -
             from open_transfer import menubar
 
             window_args = [a for a in argv if a != "--background"]
+
+            def cleanup() -> None:
+                stopper.stop(wait=5.0)
+                lock.release()
+
             actions = menubar.Actions(
                 open_window=lambda: background.spawn(*window_args),
                 pause=lambda: node.mesh.sync.pause(3600),
                 resume=node.mesh.sync.resume,
                 paused=node.mesh.sync.paused,
                 stop=stop,
-                cleanup=lambda: (stopper.stop(wait=5.0), lock.release()),
+                cleanup=cleanup,
             )
             if menubar.available() and menubar.run(actions):
                 return 0

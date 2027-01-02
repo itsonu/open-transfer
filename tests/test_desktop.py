@@ -6,6 +6,7 @@ that behaves like its event-driven API, so no display or web view is needed.
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import json
 import logging
@@ -17,11 +18,13 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from open_transfer import desktop, instance
+from open_transfer.config import Config
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -637,3 +640,52 @@ def test_a_window_in_the_background_is_not_reloaded() -> None:
         time.sleep(0.05)
     assert [c for c in fake.window.calls if c.startswith("load_url")]
     fake.user_closes_window()
+
+
+def test_macos_is_asked_not_to_slow_a_hidden_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """App Nap drops an app with a hidden window to the lowest priority, even mid-transfer."""
+    asked: list[int] = []
+
+    class Info:
+        def beginActivityWithOptions_reason_(self, options: int, reason: str) -> object:
+            asked.append(options)
+            return object()
+
+    process = SimpleNamespace(processInfo=Info)
+    monkeypatch.setitem(sys.modules, "Foundation", SimpleNamespace(NSProcessInfo=process))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    # Not a real one: on Linux and Windows it would look for the Mac's keychain.
+    node = SimpleNamespace(start=lambda: None)
+    monkeypatch.setattr("open_transfer.node.Node", lambda config: node)
+    assert desktop._start_node(Config(storage_dir=tmp_path, port=0, discovery=False)) is node
+    assert len(asked) == 1
+    assert asked[0] & 0x00FFFFFF
+    assert not asked[0] & 1 << 20  # the Mac itself may still sleep
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS sharing dialog")
+def test_killing_the_app_takes_its_dialog_with_it(tmp_path: Path) -> None:
+    fake = tmp_path / "osascript"
+    fake.write_text(f"#!/bin/sh\necho $$ > {tmp_path}/pid\nexec sleep 30\n")
+    fake.chmod(0o755)
+    app = subprocess.Popen(
+        [sys.executable, "-c", "from open_transfer import desktop; "
+         "desktop._mac_running_dialog('m', 'u', print)"],
+        env={**os.environ, "PYTHONPATH": str(SRC), "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )  # fmt: skip
+    try:
+        deadline = time.monotonic() + 10
+        while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text().strip():
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        dialog = int((tmp_path / "pid").read_text())
+        app.terminate()
+        app.wait(10)
+        with pytest.raises(ProcessLookupError):
+            os.kill(dialog, 0)
+    finally:
+        app.kill()
+        with contextlib.suppress(OSError):
+            os.kill(int((tmp_path / "pid").read_text()), 9)

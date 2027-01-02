@@ -4,13 +4,16 @@
 // lib.js has the helpers, nearby.js the devices, sending and pairing.
 
 import { $, addHistory, api, can, chunkLimits, copyText, formatBytes, forgetUpload, formatDuration, guessKind, h, icon, plural, pushSample, relativeTime, resumableId, setLockHandler, shouldChunk, sparklineSVG, stamp, state, toast, uploadParallel } from "./lib.js";
-import { initActivity } from "./activity.js";
+import { initActivity, showActivity } from "./activity.js";
 import { initClipboard, readClipboard } from "./clipboard.js";
+import { initDevice } from "./device.js";
 import { initSync } from "./sync.js";
 import { initNotifications } from "./notify.js";
 import { announceSelf, busy, confirmSensitive, fetchState, forgetDirectFile, initNearby, isDeviceMode, mesh, openAddDevice, stageFiles } from "./nearby.js";
-import { canShareFiles, copyImage, initMedia, isImage, isVideo, openMenu, openPreview, previewKind, shareFile, videoThumb } from "./media.js";
-import { collectDropped, zipFiles, zipName } from "./zip.js";
+import { canShareFiles, copyImage, initMedia, isImage, isVideo, openMenu, openPreview, openSheet, previewKind, shareFile, videoThumb } from "./media.js";
+import { initShelf, putOnShelf, refreshShelf } from "./shelf.js";
+import { initWatch, isShared, refreshWatch, renderWatch, toggleWatch } from "./watch.js";
+import { collectDropped, tooBigToZip, zipFiles, zipName, zipParts } from "./zip.js";
 
 const POLL_MS = 1500;
 const POLL_BUSY_MS = 700;
@@ -52,7 +55,6 @@ Object.assign(state, {
   library: loadLibraryPrefs(), // { view: "list" | "grid", filter, sort }
   visible: [], // files in the list right now, in order (the preview steps through them)
   inbox: [], // a visitor's: files sent to this browser
-  watching: [], // videos the owner shares to watch: { id, name, url, … }
 });
 
 function loadLibraryPrefs() {
@@ -106,11 +108,12 @@ function applyInfo(info) {
   const deviceMode = isDeviceMode();
   $("#send-section").hidden = !(can("send") || can("upload"));
   $("#empty-connect").hidden = false;
-  $("#drop-title-pointer").textContent = deviceMode ? "Drop files to send" : "Drop files to share";
-  $("#drop-title-touch").textContent = deviceMode ? "Send files" : "Share files";
+  $("#drop-title-pointer").textContent = deviceMode ? "Choose files" : "Choose files to share";
+  $("#drop-title-touch").textContent = deviceMode ? "Choose files" : "Share files";
+  $("#send-section").classList.toggle("is-shared", !deviceMode);
+  $("#send-folder").hidden = Boolean(nativeApp() && !nativeApp().pickFolder); // an older app can't pick one
   const hints = [];
-  if (deviceMode) hints.push("Then choose who gets them — or drop files straight onto a device.");
-  else if (!info.auth.required) hints.push("Everyone on this network with the link can see shared files.");
+  if (!deviceMode && !info.auth.required) hints.push("Everyone on this network with the link can see shared files.");
   const max = info.limits?.max_upload_size;
   if (max) hints.push(`Up to ${formatBytes(max)} per file.`);
   $("#drop-hint").textContent = hints.join(" ");
@@ -166,6 +169,7 @@ function enterMain() {
     });
     setInterval(updateRelativeTimes, 30_000);
     window.addEventListener("ot-native-share", () => takeShared());
+    window.addEventListener("ot-folder-picked", (event) => takeFolder(event.detail));
     window.addEventListener("ot-media-location", () => showKeepPlace(true));
     $("#keep-place").addEventListener("change", (event) => {
       // On: Android asks (answering with "ot-media-location"). Off: only Android's settings can.
@@ -173,9 +177,6 @@ function enterMain() {
       else nativeApp().openAppSettings();
       event.target.checked = nativeApp().mediaLocation();
     });
-    $("#watch-pick").addEventListener("click", pickWatch);
-    $("#watch-share").addEventListener("click", shareWatchPick);
-    $("#watch-cancel").addEventListener("click", dropWatchPick);
     announceSelf()
       .then(() => poll(true))
       .finally(() => takeShared());
@@ -201,7 +202,7 @@ function markOnline(online) {
     setConnection("online", state.info.owner ? "Ready" : `Connected to ${state.info.device}`);
     if (wasOffline) toast("Reconnected", { tone: "success", icon: "check" });
   } else {
-    setConnection("offline", "Reconnecting…");
+    setConnection("offline", `${state.info.owner ? "Open Transfer isn’t answering" : `Can’t reach ${state.info.device}`}. Reconnecting…`);
   }
 }
 
@@ -240,13 +241,8 @@ async function refresh() {
         renderFiles();
       }
     }
-    const watch = (await api("/api/watch")).data.files;
-    if (JSON.stringify(watch) !== JSON.stringify(state.watching)) {
-      state.watching = watch;
-      if (inInbox()) showInbox();
-      else renderFiles();
-      renderWatch();
-    }
+    if ((await refreshWatch()) && !inInbox()) renderFiles(); // rows say what's shared to watch
+    await refreshShelf();
     markOnline(true);
     if (!$("#fatal-view").hidden) showView("main");
   } catch (err) {
@@ -266,139 +262,48 @@ async function refresh() {
 
 const rows = new Map(); // name -> { el, sig }
 
-// Files received straight from another browser live in this page (a blob: URL);
-// videos shared to watch come with theirs.
+// Files received straight from another browser live in this page (a blob: URL).
 const urlFor = (file, inline = false) => file.url || fileUrl(file.name, inline);
-const watchOf = (file) => state.watching.find((w) => w.name === file.name);
 
-/** A visitor's list: files sent to this browser, then videos shared to watch. */
+/** A visitor's list: files sent to this browser. */
 function showInbox() {
-  const names = new Set(state.inbox.map((f) => f.name));
-  const files = [...state.inbox, ...state.watching.filter((f) => !names.has(f.name)).map((f) => ({ ...f, watch: true }))];
+  const files = state.inbox;
   const sig = JSON.stringify(files.map((f) => [f.name, f.size, f.modified, f.url]));
   if (sig === state.inboxSig) return;
   state.inboxSig = sig;
+  window.dispatchEvent(new CustomEvent("ot-history")); // Activity leaves out what's listed here
   state.files = files;
   renderFiles();
 }
 
-async function toggleWatch(file) {
-  const shared = watchOf(file);
-  try {
-    if (shared) await api(`/api/watch/${shared.id}`, { method: "DELETE" });
-    else await api("/api/watch", { method: "POST", json: { name: file.name } });
-    const who = `Browsers that open ${state.info.share_url || "this device"}${state.info.auth?.required ? " with the PIN" : ""}`;
-    toast(shared ? `Stopped sharing “${file.name}”` : `${who} can now watch “${file.name}”`, { icon: "eye" });
-    poll(true);
-  } catch (err) {
-    toast(err.message, { tone: "error", icon: "alert" });
+/** A file's picture: its thumbnail, a video's first frame, or an icon for its kind. */
+function fileThumb(file, url = urlFor(file, true)) {
+  const thumb = h("span", { class: "thumb", "aria-hidden": "true" }, icon(KIND_ICON[file.kind] || "file"));
+  thumb.style.setProperty("--kind", `var(--k-${file.kind})`);
+  if (!url) return thumb; // just the icon
+  if (THUMB_MIME.has(file.mime) && file.size <= THUMB_MAX_BYTES) {
+    const img = h("img", { src: url, alt: "", loading: "lazy", decoding: "async" });
+    img.addEventListener("load", () => img.classList.add("is-loaded"), { once: true });
+    img.addEventListener("error", () => img.remove(), { once: true });
+    thumb.append(img);
+  } else if (isVideo(file)) {
+    thumb.append(videoThumb(url, file) ?? "");
   }
-}
-
-// ----------------------------------------- watch on another device (owner)
-
-const watchAddress = () => `${state.info.share_url || "this device’s address"}${state.info.auth?.required ? " with the PIN" : ""}`;
-
-/** The videos shared to watch, and the picker for one from anywhere on this computer. */
-function renderWatch() {
-  const section = $("#watch-section");
-  section.hidden = !(state.info.owner && (state.info.local_pick || state.watching.length));
-  if (section.hidden) return;
-  $("#watch-pick").hidden = !state.info.local_pick;
-  $("#watch-meta").textContent = state.watching.length ? plural(state.watching.length, "video") : "";
-  $("#watch-hint").hidden = $("#watch-list").hidden = !state.watching.length;
-  $("#watch-hint").textContent = `On another device, open ${watchAddress()} to watch.`;
-  $("#watch-list").replaceChildren(...state.watching.map(watchRow));
-}
-
-function watchRow(file) {
-  const link = new URL(file.url, state.info.share_url || location.origin).href;
-  const thumb = h("span", { class: "thumb thumb-link", "aria-hidden": "true" }, icon("video"), videoThumb(file.url, file));
-  thumb.style.setProperty("--kind", "var(--k-video)");
-  thumb.addEventListener("click", () => openPreview([file], 0, { urlFor: (f) => f.url }));
-  const button = (label, iconName, onclick, extra = "") =>
-    h("button", { class: `icon-btn${extra}`, type: "button", "aria-label": `${label}: ${file.name}`, title: label, onclick }, icon(iconName));
-  return h(
-    "li",
-    { class: "row", dataset: { name: file.name } },
-    thumb,
-    h("div", { class: "row-main" }, h("span", { class: "row-title", title: file.name }, file.name), h("span", { class: "row-sub" }, `${formatBytes(file.size)} · shared to watch`)),
-    h(
-      "div",
-      { class: "row-actions" },
-      button("Copy link", "link", async () => toast((await copyText(link)) ? "Link copied" : "Couldn’t copy the link", { icon: "link" })),
-      button("Stop sharing", "x", () => toggleWatch(file), " is-danger"),
-    ),
-  );
-}
-
-/** Choose a video in the system's own dialog, then watch it here before anyone else can. */
-async function pickWatch() {
-  const button = $("#watch-pick");
-  button.disabled = true;
-  try {
-    await dropWatchPick();
-    const { data } = await api("/api/watch/pick", { method: "POST" });
-    if (data.canceled) return;
-    state.picked = data;
-    const player = $("#watch-player");
-    player.src = data.url;
-    $("#watch-card-name").textContent = `${data.name} · ${formatBytes(data.size)}`;
-    $("#watch-card-note").textContent = `Only you can see it until you share it. Browsers that open ${watchAddress()} can then watch it.`;
-    $("#watch-card").hidden = false;
-    $("#watch-card").scrollIntoView({ block: "nearest" });
-    $("#watch-share").focus({ preventScroll: true });
-  } catch (err) {
-    toast(err.message, { tone: "error", icon: "alert" });
-  } finally {
-    button.disabled = false;
-  }
-}
-
-/** Close the preview, and forget a video that was chosen but never shared. */
-async function dropWatchPick() {
-  const picked = state.picked;
-  state.picked = null;
-  const player = $("#watch-player");
-  player.pause();
-  player.removeAttribute("src");
-  player.load();
-  $("#watch-card").hidden = true;
-  if (picked) await api(`/api/watch/${picked.id}`, { method: "DELETE" }).catch(() => {});
-}
-
-async function shareWatchPick() {
-  const picked = state.picked;
-  if (!picked) return;
-  try {
-    await api(`/api/watch/${picked.id}/share`, { method: "POST" });
-  } catch (err) {
-    toast(err.message, { tone: "error", icon: "alert" });
-    return;
-  }
-  state.picked = null;
-  await dropWatchPick();
-  toast(`Browsers that open ${watchAddress()} can now watch “${picked.name}”`, { icon: "eye" });
-  poll(true);
+  return thumb;
 }
 
 function buildFileRow(file) {
   const href = urlFor(file);
   const previewable = Boolean(previewKind(file));
-  const thumb = h("span", { class: `thumb${previewable ? " thumb-link" : ""}`, "aria-hidden": "true" }, icon(KIND_ICON[file.kind] || "file"));
-  thumb.style.setProperty("--kind", `var(--k-${file.kind})`);
-  if (THUMB_MIME.has(file.mime) && file.size <= THUMB_MAX_BYTES) {
-    const img = h("img", { src: urlFor(file, true), alt: "", loading: "lazy", decoding: "async" });
-    img.addEventListener("load", () => img.classList.add("is-loaded"), { once: true });
-    img.addEventListener("error", () => img.remove(), { once: true });
-    thumb.append(img);
-  } else if (isVideo(file)) {
-    thumb.append(videoThumb(urlFor(file, true), file) ?? "");
-  }
+  const thumb = fileThumb(file);
+  if (previewable) thumb.classList.add("thumb-link");
   if (previewable) thumb.addEventListener("click", () => showPreview(file, row.querySelector(".row-more")));
   const sub = h("span", { class: "row-sub" });
   if (file.direct) sub.dataset.direct = "1";
-  const openNative = nativeApp()?.openFile && libraryMode() === "owner";
+  const owner = libraryMode() === "owner";
+  const openNative = nativeApp()?.openFile && owner;
+  const local = owner && state.info.local_open; // it's already on this computer: nothing to download
+  const playable = ["video", "audio"].includes(previewKind(file));
   const copyable = file.mime === "text/plain" && file.size <= COPYABLE_TEXT_BYTES && file.name.toLowerCase().endsWith(".txt");
   const actions = h(
     "div",
@@ -420,10 +325,14 @@ function buildFileRow(file) {
         },
         icon("copy"),
       ),
+    playable &&
+      h("button", { class: "icon-btn is-accent", type: "button", "aria-label": `Play ${file.name}`, title: "Play", onclick: (event) => showPreview(file, event.currentTarget) }, icon("play")),
     openNative
-      ? h("button", { class: "icon-btn is-accent", type: "button", "aria-label": `Open ${file.name}`, title: "Open", onclick: () => nativeApp().openFile(file.name) }, icon("download"))
-      : h("a", { class: "icon-btn is-accent", href, download: file.name, "aria-label": `Download ${file.name}`, title: "Download" }, icon("download")),
-    (can("delete") || (inInbox() && !file.watch)) &&
+      ? h("button", { class: "icon-btn is-accent", type: "button", "aria-label": `Open ${file.name}`, title: "Open", onclick: () => nativeApp().openFile(file.name) }, icon("file"))
+      : local
+        ? h("button", { class: "icon-btn", type: "button", "aria-label": `Show ${file.name} in its folder`, title: "Show in folder", onclick: () => localAction(file, "reveal") }, icon("folder"))
+        : h("a", { class: `icon-btn${playable ? "" : " is-accent"}`, href, download: file.name, "aria-label": `Download ${file.name}`, title: "Download" }, icon("download")),
+    (can("delete") || inInbox()) &&
       h(
         "button",
         { class: "icon-btn is-danger", type: "button", "aria-label": `Delete ${file.name}`, title: "Delete", onclick: () => deleteFile(file, row) },
@@ -447,13 +356,17 @@ function buildFileRow(file) {
     "li",
     { class: "row file-row", dataset: { name: file.name } },
     thumb,
-    h("div", { class: "row-main" }, h("a", { class: "row-title", href, download: file.name, title: file.name }, file.name), sub),
+    h("div", { class: "row-main" }, h("a", { class: "row-title", href: previewable ? urlFor(file, true) : href, download: !previewable && file.name, title: file.name }, file.name), sub),
     actions,
   );
-  if (openNative) {
+  // A tap on the name shows the file; only one this page can't show is opened or saved.
+  if (previewable || openNative || local) {
     row.querySelector(".row-title").addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
       event.preventDefault();
-      nativeApp().openFile(file.name);
+      if (previewable) showPreview(file, event.currentTarget);
+      else if (openNative) nativeApp().openFile(file.name);
+      else localAction(file, "open");
     });
   }
   if (file.direct) {
@@ -509,7 +422,14 @@ function webLink(text) {
 function showPreview(file, trigger) {
   const list = state.visible.length ? state.visible : [file];
   const index = Math.max(0, list.findIndex((f) => f.name === file.name));
-  openPreview(list, index, { urlFor, trigger });
+  openPreview(list, index, { urlFor, trigger, otherWay });
+}
+
+/** For a received file this page can't play: the app that opens it on this device. */
+function otherWay(file) {
+  if (libraryMode() !== "owner") return null;
+  const run = nativeApp()?.openFile ? () => nativeApp().openFile(file.name) : state.info.local_open && (() => localAction(file, "open"));
+  return run ? { label: "Open in another app", icon: "video", run } : null;
 }
 
 const COPYABLE_TEXT_BYTES = 200000;
@@ -550,7 +470,8 @@ function fileActions(file, row) {
   if (native) items.push({ label: "Open", icon: "file", run: () => nativeApp().openFile(file.name) });
   else if (owner && state.info.local_open && file.kind !== "app") items.push({ label: "Open", icon: "file", run: () => localAction(file, "open") });
   if (owner && state.info.local_open) items.push({ label: "Show in folder", icon: "folder", run: () => localAction(file, "reveal") });
-  if (owner && isVideo(file)) items.push({ label: watchOf(file) ? "Stop sharing to watch" : "Share to watch", icon: "eye", run: () => toggleWatch(file) });
+  if (owner && isVideo(file)) items.push({ label: isShared(file) ? "Stop sharing to watch" : "Share to watch", icon: "eye", run: () => toggleWatch(file) });
+  if (owner) items.push({ label: "Put on Shelf…", icon: "shelf", run: () => putOnShelf(file) });
   if (kind === "text" && file.size <= COPYABLE_TEXT_BYTES) items.push({ label: "Copy text", icon: "copy", run: () => copyFileText(file) });
   if (isImage(file) && navigator.clipboard?.write) {
     items.push({
@@ -579,18 +500,52 @@ function fileActions(file, row) {
   // Android's WebView has no navigator.share: the app opens the system Sharesheet.
   if (native && nativeApp().shareFile) items.push({ label: "Share…", icon: "share", run: () => nativeApp().shareFile(file.name) });
   else if (canShareFiles()) items.push({ label: "Share…", icon: "share", run: () => shareFile(urlFor(file), file) });
-  if (can("delete") || (inInbox() && !file.watch)) items.push({ label: "Delete", icon: "trash", danger: true, run: () => deleteFile(file, row) });
+  if (can("delete") || inInbox()) items.push({ label: "Delete", icon: "trash", danger: true, run: () => deleteFile(file, row) });
   return items;
 }
 
 function updateRowTime(row) {
   const f = row._file;
-  const where = f.direct ? (f.saved ? " · saved" : " · in this browser — save it") : f.watch || (libraryMode() === "owner" && watchOf(f)) ? " · shared to watch" : "";
+  const where = f.direct ? (f.saved ? " · saved" : " · in this browser — save it") : isShared(f) ? " · shared to watch" : "";
   row.querySelector(".row-sub").textContent = `${formatBytes(f.size)} · ${relativeTime(f.modified)}${where}`;
 }
 
 function updateRelativeTimes() {
   for (const { el } of rows.values()) updateRowTime(el);
+  const latest = $("#latest .row");
+  if (latest) updateRowTime(latest);
+}
+
+/** On Send: the newest file that arrived, one tap from opening it. The rest are in Activity. */
+function renderLatest(files) {
+  const box = $("#latest");
+  const file = libraryMode() === "owner" && files.reduce((a, b) => (a && a.modified >= b.modified ? a : b), null);
+  box.hidden = !file;
+  const sig = file ? `${file.name}:${file.size}:${file.modified}` : "";
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  if (!file) return void box.replaceChildren();
+  const kind = previewKind(file);
+  const open = (event) => {
+    if (kind) openPreview([file], 0, { urlFor, trigger: event.currentTarget, otherWay });
+    else if (nativeApp()?.openFile) nativeApp().openFile(file.name);
+    else if (state.info.local_open && file.kind !== "app") localAction(file, "open");
+    else {
+      showActivity("received"); // nothing here opens it: show it in the list
+      location.hash = "recent";
+    }
+  };
+  const label = kind === "video" || kind === "audio" ? "Play" : "Open";
+  const row = h(
+    "div",
+    { class: "row" },
+    fileThumb(file),
+    h("span", { class: "row-main" }, h("span", { class: "row-title", title: file.name }, file.name), h("span", { class: "row-sub" })),
+    h("button", { class: "btn btn-tinted btn-small", type: "button", "aria-label": `${label} ${file.name}`, onclick: open }, label),
+  );
+  row._file = file;
+  updateRowTime(row);
+  box.replaceChildren(row);
 }
 
 function renderFiles() {
@@ -610,7 +565,7 @@ function renderFiles() {
 
   let cursor = list.firstElementChild;
   for (const file of visible) {
-    const sig = `${file.size}:${file.modified}:${Boolean(file.watch || watchOf(file))}`;
+    const sig = `${file.size}:${file.modified}:${isShared(file)}`;
     let entry = rows.get(file.name);
     if (!entry || entry.sig !== sig) {
       const el = buildFileRow(file);
@@ -637,7 +592,7 @@ function renderFiles() {
   const total = all.reduce((sum, f) => sum + f.size, 0);
   $("#library-meta").textContent = all.length ? `${plural(all.length, "item")} · ${formatBytes(total)}` : "";
   $("#empty").hidden = all.length > 0;
-  $("#dropzone").classList.toggle("is-compact", all.length > 0);
+  renderLatest(all);
   list.hidden = visible.length === 0;
   list.classList.toggle("is-grid", view === "grid");
   const narrowed = Boolean(term) || filter !== "all";
@@ -653,8 +608,7 @@ function renderFiles() {
   $("#library-sort").value = sort;
   $("#search-wrap").hidden = all.length < 6 && !term;
   const download = $("#download-all");
-  // A visitor's zip holds what was sent to them, not videos shared to watch.
-  download.hidden = (inInbox() ? all.filter((f) => !f.watch) : all).length < 2 || (term && visible.length === 0);
+  download.hidden = all.length < 2 || (term && visible.length === 0);
   const query = term ? visible.map((f) => `name=${encodeURIComponent(f.name)}`).join("&") : "";
   download.href = inInbox() ? "/api/inbox/archive" : `/api/archive${query ? `?${query}` : ""}`;
   download.querySelector("span").textContent = term ? `Download ${visible.length}` : "Download all";
@@ -995,7 +949,6 @@ function buildTransferRow(t) {
   return row;
 }
 
-
 function scheduleTransferRender() {
   if (renderQueued) return;
   renderQueued = true;
@@ -1071,6 +1024,7 @@ function renderTransfers() {
       ? `${failed} failed`
       : "";
   document.title = active ? `${Math.floor(total ? (sent / total) * 100 : 0)}% · Open Transfer` : "Open Transfer";
+  window.dispatchEvent(new Event("ot-moving"));
 }
 
 window.addEventListener("beforeunload", (event) => {
@@ -1161,12 +1115,6 @@ function setupDropAndPaste() {
   });
 
   zone.addEventListener("click", () => input.click());
-  zone.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      input.click();
-    }
-  });
   input.addEventListener("change", () => {
     enqueueFiles(input.files);
     input.value = "";
@@ -1255,26 +1203,71 @@ async function takeShared() {
     }
   }
   if (text && (await confirmSensitive(text))) files.push(textFile(text, /https?:\/\/\S/.test(text) ? "Link" : "Shared text"));
-  if (failed) toast(`Couldn’t read ${plural(failed, "shared file")}`, { tone: "error", icon: "alert" });
   if (files.length) enqueueFiles(files, { source: "share" });
+  if (failed) toast(`Couldn’t read ${plural(failed, "shared file")}`, { tone: "error", icon: "alert" }); // last: it replaces "ready"
 }
 
 /**
  * A big shared file the app keeps serving: like a File, but ``slice`` reads that range
  * from the app when it's sent (and is async: callers ``await`` it).
  */
-const sharedFile = ({ url, name, mime, size }) => ({
+const sharedFile = ({ url, name, mime, size, modified }) => ({
   url,
   name: String(name || "Shared file"),
   size: Number(size),
   type: mime || "application/octet-stream",
-  lastModified: Date.now(),
+  lastModified: modified || Date.now(),
   async slice(start, end) {
     const last = Math.min(end, this.size) - 1;
     const res = await fetch(url, { cache: "no-store", headers: { Range: `bytes=${start}-${last}` } });
     const blob = res.status === 206 ? await res.blob() : null;
-    if (blob?.size !== last - start + 1) throw new Error(`Couldn’t read ${this.name} any more. Share it again.`);
+    if (blob?.size !== last - start + 1) throw new Error(`Couldn’t read ${this.name} any more. Add it again.`);
     return blob;
+  },
+});
+
+/** A folder chosen in the Android app: its files are served like shared ones, and zipped here. */
+async function takeFolder({ files = [], missed = 0, error }) {
+  const problem = (text) => toast(text, { tone: "error", icon: "alert" });
+  if (error === "too_big" || tooBigToZip(files.map((file) => ({ file })))) {
+    problem("That folder is too big to send in one go. Up to 4 GB and 65,000 files fit.");
+    return;
+  }
+  if (!files.length) {
+    problem(error || missed ? "Couldn’t read that folder." : "There are no files in that folder.");
+    return;
+  }
+  // ponytail: a file whose size the storage app doesn't know (some cloud ones) counts as
+  // unreadable; fetch it whole first if people send those.
+  const items = files.filter((f) => f.size >= 0 && SHARED_URL.test(f.url)).map((f) => ({ path: f.name, file: sharedFile(f) }));
+  let unread = files.length - items.length;
+  toast(`Zipping ${plural(items.length, "file")}…`, { icon: "folder" });
+  const zip = joinedFile(zipName(items), await zipParts(items, null, () => (unread += 1)));
+  if (unread === files.length) {
+    problem("Couldn’t read that folder.");
+    return;
+  }
+  // Sent in one request, it has to be a real file.
+  enqueueFiles([shouldChunk(zip.size) ? zip : new File([await zip.slice(0, zip.size)], zip.name, { type: zip.type })]);
+  if (unread + missed) problem(`Couldn’t read ${plural(unread + missed, "item")} in that folder. The rest is ready to send.`);
+}
+
+/** Blobs and shared files, one after the other, as one ZIP that is read like a shared file. */
+const joinedFile = (name, parts) => ({
+  name,
+  size: parts.reduce((n, part) => n + part.size, 0),
+  type: "application/zip",
+  lastModified: Date.now(),
+  async slice(start, end) {
+    const out = [];
+    let at = 0;
+    for (const part of parts) {
+      const from = Math.max(start - at, 0);
+      const to = Math.min(end - at, part.size);
+      if (from < to) out.push(await part.slice(from, to));
+      at += part.size;
+    }
+    return new Blob(out);
   },
 });
 
@@ -1315,14 +1308,21 @@ function setupShortcuts() {
     if (!mod && !event.altKey && !typing) {
       if (event.key === "?") {
         event.preventDefault();
-        $("#shortcuts-dialog").showModal();
+        openSheet($("#shortcuts-dialog"));
       } else if (event.key === "/") {
-        const search = [$("#search"), $("#history-search"), $("#clip-search")].find((el) => el && el.offsetParent);
+        const find = () => [$("#search"), $("#history-search"), $("#clip-search")].find((el) => el && el.offsetParent);
+        let search = find();
+        // No history yet, or too few files for a search box: the other list has one.
+        for (const which of state.info.owner ? ["received", "all"] : []) {
+          if (search) break;
+          showActivity(which);
+          search = find();
+        }
         if (search) {
           event.preventDefault();
           search.focus();
         }
-      } else if (event.key === "Escape" && !$("#send-bar").hidden && $("#file-menu").hidden) {
+      } else if (event.key === "Escape" && (!$("#send-bar").hidden || $(".device.is-selected")) && $("#file-menu").hidden) {
         $("#send-clear").click(); // nothing chosen to send any more
       }
       return;
@@ -1361,10 +1361,7 @@ function setupShortcuts() {
     const button = $(id);
     if (!button) continue;
     button.hidden = !canRead;
-    button.addEventListener("click", (event) => {
-      event.stopPropagation(); // inside the drop zone: don't open the file picker too
-      sendClipboard();
-    });
+    button.addEventListener("click", sendClipboard);
   }
 }
 
@@ -1423,6 +1420,33 @@ function setupPinForm() {
   });
 }
 
+/** A second press on the same download is a double click, not a wish for another copy. */
+const DOWNLOAD_PAUSE = 5000;
+
+function setupDownloads() {
+  const pressed = new Map(); // address -> when
+  document.addEventListener(
+    "click",
+    (event) => {
+      const link = event.target.closest?.("a[download], #download-all");
+      if (!link) return;
+      const { href } = link;
+      if (event.timeStamp - (pressed.get(href) ?? -Infinity) < DOWNLOAD_PAUSE) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      pressed.set(href, event.timeStamp);
+      link.setAttribute("aria-disabled", "true");
+      setTimeout(() => {
+        pressed.delete(href);
+        link.removeAttribute("aria-disabled");
+      }, DOWNLOAD_PAUSE);
+    },
+    true,
+  );
+}
+
 // -------------------------------------------------------------------- boot
 
 function boot() {
@@ -1430,6 +1454,7 @@ function boot() {
   applyInfo(state.info);
   setupDropAndPaste();
   setupShortcuts();
+  setupDownloads();
   initNearby({
     requestPoll: () => poll(true),
     droppedFiles,
@@ -1442,7 +1467,7 @@ function boot() {
       }
     },
   });
-  for (const button of [$("#connect-button"), $("#empty-connect")]) button.addEventListener("click", () => openAddDevice());
+  for (const button of [$("#connect-button"), $("#empty-connect"), $("#first-device")]) button.addEventListener("click", () => openAddDevice());
   setupPinForm();
   initActivity();
   $("#search").addEventListener("input", (event) => {
@@ -1459,12 +1484,16 @@ function boot() {
   $("#library-filter").addEventListener("change", (event) => setLibrary({ filter: event.target.value }));
   $("#library-sort").addEventListener("change", (event) => setLibrary({ sort: event.target.value }));
   initMedia();
+  initWatch({ requestPoll: () => poll(true) });
+  initShelf({ requestPoll: () => poll(true), thumb: fileThumb });
   initClipboard();
   initSync();
+  initDevice();
   initNotifications();
   $("#clear-transfers").addEventListener("click", () => {
     for (const t of [...state.transfers.values()]) if (t.state === "error") removeTransfer(t);
   });
+  $("#connection-retry").addEventListener("click", () => poll(true));
   $("#fatal-retry").addEventListener("click", () => {
     state.failures = 0;
     showView("main");

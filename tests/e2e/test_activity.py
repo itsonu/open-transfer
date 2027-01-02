@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_clipboard import pair_of_apps  # noqa: F401 - fixture
 from tests.e2e.test_devices_ui import tile
 from tests.e2e.test_ui import Server, sync_api
@@ -20,6 +21,8 @@ def send_file(pg, to: str, path: Path) -> None:  # type: ignore[no-untyped-def]
     tile(pg, to).locator(".device-button").click()
     pg.set_input_files("#file-input", str(path))
     pg.click("#send-go")
+    expect(pg.locator("#send-bar")).to_be_hidden()
+    pg.wait_for_timeout(400)  # taps where it was are ignored: nobody chooses the next file so fast
 
 
 def test_activity_by_day_with_search_and_filters(
@@ -42,6 +45,7 @@ def test_activity_by_day_with_search_and_filters(
             "Delivered", timeout=10_000
         )
 
+    open_place(page, "recent")
     rows = page.locator("#history-list .history-row")
     expect(rows).to_have_count(2, timeout=10_000)
     expect(page.locator("#history-list .history-day").first).to_have_text("Today")
@@ -56,12 +60,15 @@ def test_activity_by_day_with_search_and_filters(
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("plan.txt")
     page.select_option("#history-device", value="")
-    page.select_option("#history-direction", "received")
+    open_place(page, "sent")
+    expect(rows).to_have_count(2)
+    page.fill("#history-search", "no such thing")
     expect(rows).to_have_count(0)
     expect(page.locator("#history-empty")).to_be_visible()
 
     # The receiver's activity shows it too, and survives a reload (it's kept on the device).
     second_page.reload()
+    open_place(second_page, "recent")
     received = second_page.locator("#history-list .history-row", has_text="alpha-notes.txt")
     expect(received).to_be_visible(timeout=10_000)
     expect(received).to_contain_text("From Alpha")
@@ -80,10 +87,11 @@ def test_new_sends_wait_their_turn(
         path.write_text(str(i))
         send_file(page, "Bravo", path)
     # Two at a time: 3 and 4 wait.
+    open_place(page, "recent")
     queued = page.locator(".job.is-queued")
     expect(queued).to_have_count(2)
     expect(queued.nth(0)).to_contain_text("file-3.txt")
-    expect(queued.nth(0)).to_contain_text("Queued")
+    expect(queued.nth(0)).to_contain_text("Next")
     queued.nth(1).get_by_role("button", name=re.compile("Move .* up")).click()
     expect(queued.nth(0)).to_contain_text("file-4.txt")
     queued.nth(1).get_by_role("button", name=re.compile("Remove .* from the queue")).click()
@@ -93,12 +101,49 @@ def test_new_sends_wait_their_turn(
     second_page.locator("#incoming-decline").click(timeout=10_000)
     expect(queued).to_have_count(0, timeout=10_000)
     expect(page.locator(".job", has_text="file-4.txt")).to_be_visible()
+    expect(second_page.locator("#incoming-dialog")).to_contain_text("file-2.txt", timeout=10_000)
+    second_page.wait_for_timeout(500)  # the second tap of a double tap mustn't accept this one
     second_page.locator("#incoming-accept").click(timeout=10_000)  # file 2
+    expect(second_page.locator("#incoming-dialog")).to_contain_text("file-4.txt", timeout=10_000)
+    second_page.wait_for_timeout(500)  # …nor this one
     second_page.locator("#incoming-accept").click(timeout=10_000)  # file 4
     expect(page.locator(".job", has_text="file-4.txt").locator(".job-target")).to_contain_text(
         "Delivered", timeout=10_000
     )
     assert not (bravo.root / "file-3.txt").exists()
+
+
+def test_a_late_answer_closes_only_its_own_request(
+    devices: list[Server], page, second_page, tmp_path: Path
+) -> None:  # type: ignore[no-untyped-def]
+    """The next request came up while the first "accept" was unanswered, and closed with it."""
+    alpha, bravo, _ = devices
+    page.goto(alpha.url)
+    second_page.goto(bravo.url)
+    expect(tile(page, "Bravo")).to_be_visible(timeout=10_000)
+    for i in (1, 2):
+        path = tmp_path / f"late-{i}.txt"
+        path.write_text(str(i))
+        send_file(page, "Bravo", path)
+    dialog = second_page.locator("#incoming-dialog")
+    expect(dialog).to_contain_text("late-1.txt", timeout=10_000)
+    second_page.evaluate("""() => {
+      const real = window.fetch;
+      const held = new Promise((go) => { window.answer = go; });
+      window.fetch = async (...args) => {
+        const res = await real(...args);
+        if (String(args[0]).endsWith("/accept")) await held;
+        return res;
+      };
+    }""")
+    dialog.locator("#incoming-accept").click()
+    expect(dialog).to_contain_text("late-2.txt", timeout=10_000)
+    second_page.evaluate("window.answer()")
+    second_page.wait_for_timeout(500)  # past the second tap of a double tap
+    dialog.locator("#incoming-accept").click(timeout=5_000)
+    expect(page.locator(".job", has_text="late-2.txt").locator(".job-target")).to_contain_text(
+        "Delivered", timeout=10_000
+    )
 
 
 def test_the_connection_dot_shows_only_when_slow(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
@@ -116,6 +161,7 @@ def test_the_connection_dot_shows_only_when_slow(devices: list[Server], page) ->
             for d in data.get("devices", []):
                 if d.get("name") == "Bravo":
                     d["rtt"] = rtt
+                    d["slow"] = rtt >= 150  # what the app says after 10 seconds of it
             route.fulfill(response=res, json=data, headers={**res.headers, "etag": f"rtt-{rtt}"})
 
         return handle
@@ -240,9 +286,9 @@ def test_activity_says_who_didnt_get_it_and_why(tmp_path: Path, page) -> None:  
     gen = _start(tmp_path, name="Mac", owner=True)
     server = next(gen)
     try:
-        page.goto(server.url)
+        page.goto(server.url + "/#recent")
         row = page.locator(".history-row", has_text="2 files")
-        expect(row.locator(".history-dir")).to_have_text("Partly sent")
+        expect(row.locator(".history-dir")).to_have_text("1 of 3 delivered")
         expect(row.locator(".history-names")).to_have_text("Sunset.png, Boarding pass.pdf")
         page.fill("#history-search", "boarding")  # a file inside it finds it
         expect(page.locator(".history-row")).to_have_count(1)

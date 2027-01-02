@@ -28,8 +28,8 @@ android {
         applicationId = "io.github.itsonu.opentransfer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 412
-        versionName = "4.1.2"
+        versionCode = 420
+        versionName = "4.2.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -103,6 +103,10 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    constraints {
+        // The scanner asks for 1.0.0, which Google Play reports as outdated.
+        implementation("androidx.fragment:fragment:1.8.9")
+    }
 
     testImplementation("junit:junit:4.13.2")
 }

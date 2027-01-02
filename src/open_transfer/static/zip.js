@@ -20,8 +20,9 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-export function crc32(bytes) {
-  let crc = 0xffffffff;
+/** ``crc``: the result for the bytes before these, to go on from. */
+export function crc32(bytes, crc = 0) {
+  crc ^= 0xffffffff;
   for (let i = 0; i < bytes.length; i += 1) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -53,9 +54,30 @@ function raw(h, bytes) {
   h.at += bytes.length;
 }
 
+// Read this much of a file at a time: a phone can't hold a long video in memory.
+const PIECE = 4 * 1024 * 1024;
+// A file the Android app serves (it has a ``url``) is copied into the ZIP only up to this size.
+const COPIED = 256 * 1024;
+
+const bytesIn = (items) => items.reduce((n, item) => n + (item.file?.size ?? item.blob?.size ?? 0), 0);
+
+/** A plain ZIP ends at 4 GiB (this leaves room for its index) and 65,535 files; past that it's broken. */
+export const tooBigToZip = (items) => items.length > 65_000 || bytesIn(items) > 4e9;
+
 /** Pack ``[{path, file|blob}]`` into a ZIP ``Blob``. Calls ``onProgress(done, total)``. */
 export async function zipFiles(items, onProgress) {
-  const total = items.reduce((n, item) => n + (item.file?.size ?? item.blob?.size ?? 0), 0);
+  return new Blob(await zipParts(items, onProgress), { type: "application/zip" });
+}
+
+/**
+ * The ZIP as a list of parts, in order: Blobs, and the bigger files the Android app serves as
+ * they are, to be read again when they're sent. (Chromium keeps only so many bytes for a page:
+ * copying a 1 GB folder failed on a small phone.) A file that can't be read stops it, or with
+ * ``onUnreadable(item)`` is left out.
+ */
+export async function zipParts(items, onProgress, onUnreadable) {
+  if (tooBigToZip(items)) throw new Error("Too big for a ZIP.");
+  const total = bytesIn(items);
   let done = 0;
   const chunks = [];
   const central = [];
@@ -73,8 +95,22 @@ export async function zipFiles(items, onProgress) {
     names.add(unique);
     name = unique;
     const blob = item.file || item.blob;
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const crc = crc32(bytes);
+    const inPlace = Boolean(blob.url) && blob.size > COPIED;
+    const pieces = inPlace ? [blob] : [];
+    let crc = 0;
+    let size = 0;
+    try {
+      for (let at = 0; at < blob.size; at += PIECE) {
+        const bytes = new Uint8Array(await (await blob.slice(at, at + PIECE)).arrayBuffer());
+        crc = crc32(bytes, crc);
+        size += bytes.length;
+        if (!inPlace) pieces.push(new Blob([bytes]));
+      }
+    } catch (err) {
+      if (!onUnreadable) throw err;
+      onUnreadable(item);
+      continue;
+    }
     const { time, date } = dosTime(new Date(item.file?.lastModified || Date.now()));
     const nameBytes = encoder.encode(name);
     const local = header(30 + nameBytes.length);
@@ -85,15 +121,15 @@ export async function zipFiles(items, onProgress) {
     u16(local, time);
     u16(local, date);
     u32(local, crc);
-    u32(local, bytes.length);
-    u32(local, bytes.length);
+    u32(local, size);
+    u32(local, size);
     u16(local, nameBytes.length);
     u16(local, 0);
     raw(local, nameBytes);
-    chunks.push(new Blob([local.buffer]), new Blob([bytes]));
-    central.push({ nameBytes, crc, size: bytes.length, time, date, offset });
-    offset += 30 + nameBytes.length + bytes.length;
-    done += bytes.length;
+    chunks.push(new Blob([local.buffer]), ...pieces);
+    central.push({ nameBytes, crc, size, time, date, offset });
+    offset += 30 + nameBytes.length + size;
+    done += size;
     onProgress?.(done, total);
   }
   const centralStart = offset;
@@ -131,7 +167,7 @@ export async function zipFiles(items, onProgress) {
   u32(end, centralStart);
   u16(end, 0);
   chunks.push(new Blob([end.buffer]));
-  return new Blob(chunks, { type: "application/zip" });
+  return chunks;
 }
 
 /** Read one FileSystemFileEntry as {path, file}. */

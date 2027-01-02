@@ -4,6 +4,65 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [4.2.0] — 2027-01-02
+
+### Added
+- **Shelf: open a file on your other devices without sending it.** **Add** files under **Shelf** and choose which paired devices can open them. They appear there under **From my devices**, with one button: Play or Open. Each row says who can open the file, or “Open on 2 devices” while it is being read. The file stays where it is; only the parts being read cross the network, end-to-end encrypted. If its device falls asleep in the middle of a film, the film waits (“Paused. MacBook Pro is asleep.”) and carries on by itself. Both devices need this version. Checked between three apps on one Mac, and between an Android phone and a Mac over Wi‑Fi.
+- **Watch a video from a paired device, without a download.** A video shared on one device now appears by itself under **Watch** on your paired devices, and one tap plays it there, in the app. Only the parts being played cross the network, end-to-end encrypted, and no copy is kept. Before, only a browser that opened the device's address could watch; between two apps the file had to be sent. Both devices need this version. Checked between two apps on one Mac (in Chromium, Chrome and the Mac app's web view, with a 284 MB film: skipping 20 minutes ahead, and playing on after a 75 s pause) and both ways with the Android app on an emulator. Not checked with two real devices over Wi‑Fi, in Safari, on Windows or Linux, or with HEVC films.
+- **Android: add files to the Shelf.** **Add** opens Android's picker, and the files open from where they are, also after the app or the phone restarts. (One that is only in the cloud can't be added.)
+- **Android: share a video to watch.** **Share a video…** opens Android's picker; the video plays from where it is. (One that is only in the cloud can't be shared this way.)
+- **Android: send a folder.** **Folder**, in the **…** beside Choose files, opens Android's folder picker. The folder goes as one ZIP with its subfolders, as from a computer; anything in it that can't be read is counted in a message. Checked on an Android 15 emulator, not on a phone.
+- **Full screen for videos** in the Android app and in the Mac app's window. On Android the screen stays on, and Back leaves full screen.
+
+### Changed
+- **A tap opens a file instead of saving it again.** A photo, video, audio file, PDF or text opens right there, and videos and audio have a **Play** button. In the device's own window the row no longer offers to download a file that is already on that computer: it shows it in its folder. Saving is still one button away in a browser.
+- **A dock at the bottom, one place at a time: Send and Watch, with a Clipboard button beside them.** Files you have and past activity are behind the clock at the top. Back returns to the last place. While files wait to be sent, the send bar takes the dock's place. “Ready” is no longer shown while all is well.
+- **A simpler Send screen.** Your devices, one **Choose files** button, and the newest file that arrived. What was spread over each tile (star, quick send, pairing) is in its **…** menu; text and folders are in the **…** beside Choose files. Tapping a device only selects it: the send bar opens when something is waiting to be sent. A device you haven't paired says so; a paired one shows nothing extra.
+- **Activity has three lists: All, Received and Sent.** What is moving is on top, under **Now**; **Received** is your files, with search, sorting and the grid. While something moves, a small button over the dock says what and how far (“3 transfers 40%”), wherever you are, and opens it. A send to several devices is one row: “To 3 devices · 1 of 3 done”.
+- **This device**, behind the sliders at the top: its name, notifications, clipboard sync, start at login, and your paired devices and guests, each with **Remove**.
+- **A problem is one sentence with one button**, at the top of Send: this device can't be reached, or the connection to it is lost.
+- Back also closes sheets, the topmost first.
+- **Watch is a section of its own on every device**, no longer mixed into *Sent to you*. **Choose a video…** is now **Share a video…**.
+- “Received” messages for a video offer **Play**.
+- When this device can't play a video (often `.mkv` in Safari and the Mac app), the message offers another way: open it in another app, or copy a link for a player such as VLC.
+- Back closes a preview instead of leaving the page.
+
+### Fixed
+- **When only some devices got it, a message says so** (“2 of 3 delivered”) with **Retry**, which asks only the ones that missed it. Before, only the row under Transfers showed it.
+- **A big file that takes more than ten minutes to reach another device is no longer canceled on the way.** The app counted from the moment the page had handed the file over, not from the last piece it sent.
+- **A big send survives a link that drops.** It says “Reconnecting…”, keeps trying for a minute and goes on from where it was. Before, it gave up after about 3 seconds, and a drop in the middle of a piece could end it at once with “The receiver hasn’t accepted yet”. The receiving device needs this version too.
+- **Much faster on Wi‑Fi that answers slowly.** Pieces of a big file go three at a time over connections that stay open, instead of one by one over a new one each; small files go three at a time too.
+- **A big file no longer needs twice its size on the receiving device.** The finished file is moved into place, not copied. A copy that took over a minute could also make the sender report a saved file as failed.
+- **Pause really pauses.** Between two apps, a big file went on after **Pause**: only the step inside the sending device stopped. Now at most the few pieces on their way still arrive, and the row shows how much did, not “Paused at 98%”. Paused for over ten minutes, a send ends and can be retried. There is no **Pause** while files go straight to a browser, where it did nothing.
+- **A file that arrived is no longer called failed** because the answer to its last piece, or to a small file, got lost. The sender asks whether it is there.
+- **A second request no longer disappears.** When two requests waited and the answer to the first came back slowly, it also closed the second one, which never came back, and its sender waited in vain. (The 4.2.0 on Google Play doesn't have this fix yet.)
+- **The second tap of a double tap does nothing.** After **Send** it opened Watch, and after **Accept** the file picker, because the bar or the request had just closed. Taps in that spot are ignored for 0.4 seconds.
+- **Android: a request's notification goes away when the request is over**: answered on any screen, taken back or expired.
+- **Nothing is sent twice by accident.** Each send has an id, so a double click, or pressing **Send** or **Retry** again when the answer got lost, is still one send: the other device is asked once. **Send** is off from the first press, and the page asks again by itself when no answer comes.
+- **A double click on Download saves one copy.** The same download can be pressed again after 5 seconds.
+- **In a browser, a received file is listed once**, under **Sent to you**; Activity shows it when it is no longer there. A received file also leaves Transfers at once instead of after 5 seconds.
+- **One notice at a time**, below the top bar. A new one takes the old one's place, but waits while the old one offers **Undo**.
+- **“Slow connection” only when it is slow:** every answer late for 10 seconds, and no file or video on its way. One late answer, or a busy link, no longer shows it.
+- **In Activity the file's name always shows.** A long device name took its place, and made the page wider than a small screen.
+- **Two quick taps on a button no longer zoom the page** on an iPhone. Pinching still zooms.
+- **Small screens, large text and the keyboard:** row buttons stay on the screen, a tile says which device a browser is connected through, a failed send shows who it was for, “Clipboard” fits its button with large text, Cancel and Add text stay above the keyboard, and the dock leaves while you search.
+- Android: the bars above and below an open photo or video are dark too.
+- A browser's own sends say “Via” the app they go through, not “Direct”.
+- macOS: with `--no-window`, the sharing dialog closes when the app is ended.
+- **macOS: the app keeps its speed with its window hidden.** macOS slowed it down about 30 seconds after the window was hidden, even in the middle of a transfer, and on a busy Mac other devices waited for its answers.
+- **An accepted send always starts.** On a busy device, a send could stop at “Accepted” and never send anything: an answer from just before the send made the page give up on it, without a word.
+- **A send no longer says “offering” for good** when something other than Open Transfer answers at the device's address. It fails, and can be retried. Adding an address with a line break in it gets a clear message too.
+
+### Removed
+- **Fast mode** (sending once without encryption). Between a phone and a computer on Wi‑Fi it was 9% faster one way and 17% the other, too little to give up encryption for. Every send between two apps of this version is encrypted. A Fast send from 4.1.0–4.1.2 still asks first.
+
+### Security
+- **“Encrypted transfers only” now refuses Fast sends too.** A Fast send from an older version used to ask, and a yes let it in unencrypted. Now it is refused, and the sender is told to turn off Fast.
+- **A guest is now only a guest.** Someone let in by a guest link used to count as one of your paired devices, for 30 days or more. Now their files ask first, and they're signed out one day after using the link, however often they visit. Each link also keeps its own time limit: a new link could get an older one's.
+- **Guests can be removed** in **This device**. Unused guest links can be canceled through the API for now (`DELETE /api/invites/<token>`).
+- Browsers let in by a guest link *before* this version still count as paired: they can't be told apart from your own. Setting a new PIN signs them out, until they're given it.
+- Without a PIN the page is open to anyone on the Wi‑Fi, so there the one-day limit and removing a guest end the invitation, not the visit. Their files ask first either way.
+
 ## [4.1.2] — 2026-12-30
 
 ### Added
@@ -295,7 +354,8 @@ The project is now **Open Transfer**: a rewrite of the original Flask "File Tran
 ### Removed
 - Unrelated packet-sniffing and network-scanning scripts (`get.py`, `get2.py`, `scan.py`), the duplicate `backup.py`, the unused Tkinter import and IDE settings.
 
-[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.1.2...HEAD
+[Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/itsonu/open-transfer/compare/v4.1.1...v4.2.0
 [4.1.2]: https://github.com/itsonu/open-transfer/compare/v4.1.1...v4.1.2
 [4.1.1]: https://github.com/itsonu/open-transfer/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/itsonu/open-transfer/compare/v4.0.0...v4.1.0

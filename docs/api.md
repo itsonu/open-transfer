@@ -127,12 +127,15 @@ These power the device grid. "Owner" means a request from the device itself
 | -------- | --- | ---- |
 | `GET /api/state` | anyone | `{me, host, devices, incoming, outgoing, discovery, pairing?, inbox?}` with an `ETag` (poll with `If-None-Match`) |
 | `POST /api/me` `{name, form?, platform?}` | anyone | Rename this device (owner) or how this browser appears (visitor) |
-| `POST /api/send` `{to: [ids], files: [{name, size, mime}]}` | anyone | Offer files to devices → `201 {job}` |
+| `POST /api/send` `{to: [ids], files: [{name, size, mime}], id?}` | anyone | Offer files to devices → `201 {job}`. Asked again with the same `id` (a text of yours, up to 64 characters), it returns the send it already has: nothing goes twice when an answer is lost |
 | `PUT /api/send/<job>/files/<n>` | job creator | The file's bytes (`Content-Length` required), streamed to every receiver that accepted. Big files arrive as `Content-Range` chunks (see above) staged under `relay-chunks/`, then fanned out when complete |
 | `GET /api/send/<job>/files/<n>/status?upload_id=…` | job creator | Staged bytes/ranges for one chunked file (resume + pause support) |
-| `POST /api/invites` `{}` → `{token, url, expires_in}` · `GET /api/invites` | owner | Mint a single-use guest link (`/?invite=…`): lets one visitor past the PIN as a trusted guest, then expires (10 min default) |
+| `POST /api/invites` `{}` → `{token, url, expires_in}` · `GET /api/invites` | owner | Mint a single-use guest link (`/?invite=…`): lets one visitor past the PIN for a day, as a guest. The link works once, within 10 minutes by default (`ttl`: 60–3600 s). A guest isn't paired: their files ask first |
+| `DELETE /api/invites/<token>` | owner | Cancel a guest link nobody has used yet (`404` if it was used or has run out) |
+| `GET /api/guests` → `{guests: [{id, name, until}]}` · `DELETE /api/guests/<id>` | owner | Who is here as a guest, and until when (Unix time) / sign one out now and stop what they're sending |
+| `POST /api/send/<job>/pause` `{paused: true \| false}` | job creator | Stop passing a big file on to other apps (the pieces on their way still land), or go on. Paused for over 10 minutes, the send ends as failed |
 | `DELETE /api/send/<job>` · `DELETE /api/send/<job>/targets/<id>` | job creator | Cancel everything / one receiver |
-| `POST /api/send/<job>/retry` `{to?: [ids]}` | job creator | Re-offer the job's files to declined/failed/expired targets → `201 {job}` (receiver is asked again) |
+| `POST /api/send/<job>/retry` `{to?: [ids], id?}` | job creator | Re-offer the job's files to declined/failed/expired targets → `201 {job}` (receiver is asked again; `id` as above) |
 
 In `/api/state`, `incoming[].encrypted` and `outgoing[].targets[].encrypted` say whether the app-to-app hop is encrypted ([`ot-file/2`](encryption.md)): `true`, `false` (an older app: plain HTTP), or `null` when no other app is involved. `authenticated` says whether that encryption is keyed by pairing (`true`) or by a one-off key with an unpaired app (`false`: unreadable to a listener, but the other app wasn't verified).
 
@@ -144,6 +147,30 @@ For the device's owner, `/api/state` also has `keys` (`{"store", "protected", "l
 | `POST /api/pair/open` · `POST /api/pair/close` | owner | Add device opened (renew every ≤30 s while it shows) → `{code, expires_in}` · closed. Codes only work while it's open |
 | `POST /api/devices` `{address}` | owner | Add an app by `host:port` |
 | `DELETE /api/pairs/<id>` · `POST /api/pair/new-code` · `GET /api/pair/qr.svg` | owner | Unpair · new code · QR with the code |
+
+### Watch
+
+| Endpoint | Who | What |
+| -------- | --- | ---- |
+| `GET /api/watch` | anyone | `{files: [{id, name, size, modified, mime, kind, url}]}`: the videos this device shares. The owner also gets `nearby`, the ones paired devices share, each with `from: {id, name, form, platform}`. `?all=1` (owner) includes a chosen video not shared yet |
+| `POST /api/watch` `{name}` | owner | Share a video from the folder → `201 {id}` |
+| `POST /api/watch/pick` | owner | Choose one in the system's dialog → `201` the video, not shared yet, or `{canceled: true}` |
+| `POST /api/watch/<id>/share` · `DELETE /api/watch/<id>` | owner | Share the chosen one · stop sharing |
+| `GET /api/watch/<id>` | anyone | The video, with `Range` support. `?save=1` (here and below) sends it as a file to keep, under its own name |
+| `GET /api/watch/from/<device>/<id>` | owner | A paired device's video, fetched part by part as it plays, with `Range` support |
+
+### Shelf
+
+Owner only. Devices are paired devices' ids; each one can open only what it was chosen for.
+
+| Endpoint | What |
+| -------- | ---- |
+| `GET /api/shelf` | `{files, nearby, devices}`: mine (`allowed`, `open` = devices reading it now, `missing`), what other devices let me open (`from`, `asleep`), and every paired device |
+| `POST /api/shelf` `{name, devices}` | Put a received file on the Shelf → `201` the file |
+| `POST /api/shelf/pick` | Choose files in the system's dialog → `201 {files}`, for nobody yet (`new`: it wasn't there before), or `{canceled: true}` |
+| `PUT /api/shelf/devices` `{files, devices}` | Change who can open these files |
+| `DELETE /api/shelf/<id>` | Take it off. The file itself isn't touched |
+| `GET /api/shelf/<id>` · `GET /api/shelf/from/<device>/<id>?v=<version>` | My own file · another device's, fetched as it's read. Both with `Range` support and `?save=1`. `503 asleep` while that device is asleep |
 
 ### Clipboard sync ([Trusted Sync Network](sync.md))
 

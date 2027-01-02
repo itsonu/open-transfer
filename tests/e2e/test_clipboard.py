@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.places import open_place
 from tests.e2e.test_ui import Server, _start, sync_api
 from tests.test_clipboard import SENSITIVE_CASES
 
@@ -61,6 +62,23 @@ def paste_text(pg, text: str) -> None:  # type: ignore[no-untyped-def]
     )
 
 
+def choose_a_device(page) -> None:  # type: ignore[no-untyped-def]
+    """The Clipboard button shows once there's someone to send to."""
+    page.route("**/api/state*", _with_bravo)
+    expect(page.locator("#dropzone-clipboard")).to_be_hidden()
+    page.locator(".device-button", has_text="Bravo").click(timeout=10_000)
+
+
+def _with_bravo(route) -> None:  # type: ignore[no-untyped-def]
+    fresh = {k: v for k, v in route.request.headers.items() if k != "if-none-match"}
+    response = route.fetch(headers=fresh)
+    data = response.json()
+    bravo = {"id": "bravo", "name": "Bravo", "kind": "app", "form": "laptop", "platform": "macos"}
+    data["devices"].append({**bravo, "online": True, "paired": True, "reachable": True})
+    headers = {**response.headers, "etag": "with-bravo"}
+    route.fulfill(response=response, body=json.dumps(data), headers=headers)
+
+
 # --------------------------------------------------------------- privacy
 
 
@@ -103,7 +121,8 @@ def test_pasting_something_private_asks_first(mac: Server, page) -> None:  # typ
 
 def test_copy_shortcut_on_a_file(mac: Server, clip_page) -> None:  # type: ignore[no-untyped-def]
     page = clip_page
-    page.goto(mac.url)
+    page.goto(mac.url + "/#recent")
+    open_place(page, "received")
     notes = page.locator(".file-row", has_text="notes.txt")
     expect(notes).to_be_visible(timeout=10_000)
     notes.locator(".row-title").focus()
@@ -127,6 +146,7 @@ def test_send_clipboard_stages_its_text(mac: Server, clip_page) -> None:  # type
     page.click("#send-clear")
     expect(page.locator("#send-bar")).to_be_hidden()
     page.evaluate("navigator.clipboard.writeText('Second thing')")
+    choose_a_device(page)
     page.locator("#dropzone-clipboard").click()
     expect(page.locator("#send-bar-files")).to_contain_text("Clipboard")
 
@@ -141,6 +161,7 @@ def test_the_android_app_reads_the_clipboard_itself(mac: Server, browser) -> Non
     )
     page.goto(mac.url)
     expect(page.locator("#main-view")).to_be_visible(timeout=10_000)
+    choose_a_device(page)
     page.locator("#dropzone-clipboard").click()
     expect(page.locator("#send-bar-files")).to_contain_text("Clipboard")
     expect(page.locator("#toasts")).not_to_contain_text("Allow clipboard access")
@@ -164,6 +185,7 @@ def test_the_android_app_sends_a_copied_image(mac: Server, browser) -> None:  # 
     )
     page.goto(mac.url)
     expect(page.locator("#main-view")).to_be_visible(timeout=10_000)
+    choose_a_device(page)
     page.locator("#dropzone-clipboard").click()
     files = page.locator("#send-bar-files")
     expect(files).to_contain_text(re.compile(r"Clipboard image .*\.png"))
@@ -179,6 +201,7 @@ def test_with_no_image_copied_the_android_app_sends_text(mac: Server, browser) -
     )
     page.goto(mac.url)
     expect(page.locator("#main-view")).to_be_visible(timeout=10_000)
+    choose_a_device(page)
     page.locator("#dropzone-clipboard").click()
     expect(page.locator("#send-bar-files")).to_contain_text("Clipboard")
     expect(page.locator("#send-bar-files")).not_to_contain_text("Clipboard image")
@@ -212,8 +235,8 @@ def test_clipboard_syncs_between_paired_apps(pair_of_apps: tuple[Server, Server]
     b_ctx = browser.new_context(permissions=CLIPBOARD)
     a, b = a_ctx.new_page(), b_ctx.new_page()
     try:
-        a.goto(alpha.url)
-        b.goto(bravo.url)
+        a.goto(alpha.url + "/#clipboard")
+        b.goto(bravo.url + "/#clipboard")
         for pg, other in ((a, "Bravo"), (b, "Alpha")):
             section = pg.locator("#clipboard-section")
             expect(section).to_be_visible(timeout=10_000)
@@ -263,7 +286,7 @@ def test_private_clips_ask_first_and_are_not_kept(
     ctx = browser.new_context(permissions=CLIPBOARD)
     a = ctx.new_page()
     try:
-        a.goto(alpha.url)
+        a.goto(alpha.url + "/#clipboard")
         expect(a.locator("#clipboard-section")).to_be_visible(timeout=10_000)
         a.evaluate("navigator.clipboard.writeText('Tr0ub4dor&3xQ!')")
         a.click("#clip-push")
@@ -285,7 +308,7 @@ def test_auto_share_sends_what_you_copy(pair_of_apps: tuple[Server, Server], bro
     ctx = browser.new_context(permissions=CLIPBOARD)
     a = ctx.new_page()
     try:
-        a.goto(alpha.url)
+        a.goto(alpha.url + "/#clipboard")
         expect(a.locator("#clip-sync-note")).to_contain_text("Bravo", timeout=10_000)
         a.evaluate("navigator.clipboard.writeText('already there')")
         a.check("#clip-auto")
@@ -325,7 +348,7 @@ def test_where_clipboard_sync_can_run_it_is_the_only_switch(
     try:
         a.add_init_script("localStorage.setItem('ot-clip-auto', '1')")  # ticked before
         a.route("**/api/sync", native_access)
-        a.goto(alpha.url)
+        a.goto(alpha.url + "/#clipboard")
         expect(a.locator("#clip-sync-state")).to_have_text("Off", timeout=10_000)
         expect(a.locator("#clip-sync-note")).to_be_visible()
         expect(a.locator("label.clip-auto")).to_be_hidden()

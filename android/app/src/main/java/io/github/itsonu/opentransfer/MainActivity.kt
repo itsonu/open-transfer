@@ -9,6 +9,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -43,10 +45,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.chaquo.python.Python
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -124,6 +130,75 @@ class MainActivity : ComponentActivity() {
             callback?.onReceiveValue(if (chosen.isEmpty()) null else chosen.toTypedArray())
         }
 
+    /** "Choose a video…" under Watch: played from where it is, so by descriptor, not copied. */
+    private val pickVideo =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            thread(name = "ot-pick-video", isDaemon = true) {
+                val picked = try {
+                    val name = SharedFiles.nameOf(contentResolver, uri)
+                    val fd = contentResolver.openFileDescriptor(uri, "r")!!.detachFd() // Python closes it
+                    Python.getInstance().getModule("open_transfer.android").callAttr("watch_pick", fd, name).toString()
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "Couldn't open the chosen video", e)
+                    "{\"error\":\"unreadable\"}"
+                }
+                main.post { tellPage("ot-watch-picked", picked) }
+            }
+        }
+
+    /** "Add" under My Shelf: opened from where they are, also after a restart, so the permission is kept. */
+    private val pickShelf =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isEmpty()) return@registerForActivityResult // canceled
+            thread(name = "ot-pick-shelf", isDaemon = true) {
+                val picked = try {
+                    val chosen = JSONArray()
+                    for (uri in uris) {
+                        try {
+                            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } catch (e: SecurityException) {
+                            Log.w(LOG_TAG, "This file's permission can't be kept", e) // works until the app quits
+                        }
+                        val name = SharedFiles.nameOf(contentResolver, uri)
+                        chosen.put(JSONObject().put("uri", uri.toString()).put("name", name))
+                    }
+                    Python.getInstance().getModule("open_transfer.android").callAttr("shelf_pick", chosen.toString()).toString()
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "Couldn't put the chosen files on the Shelf", e)
+                    "{\"error\":\"unreadable\"}"
+                }
+                main.post { tellPage("ot-shelf-picked", picked) }
+            }
+        }
+
+    /**
+     * "Folder": not through the page's file input, because WebView asks for a folder exactly as
+     * it asks for several files, and takes none back ([Chrome.onShowFileChooser]).
+     */
+    private val pickFolder =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+            if (tree == null) return@registerForActivityResult // canceled
+            thread(name = "ot-pick-folder", isDaemon = true) {
+                val picked = try {
+                    SharedFiles.folder(applicationContext, tree)
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "Couldn't read the chosen folder", e)
+                    "{\"error\":\"unreadable\"}"
+                }
+                main.post { tellPage("ot-folder-picked", picked) }
+            }
+        }
+
+    /** A video filling the screen (its own full-screen button); Back leaves it. */
+    private var fullScreen: View? = null
+    private var leaveFullScreen: WebChromeClient.CustomViewCallback? = null
+    private val backFromFullScreen = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            leaveFullScreen?.onCustomViewHidden()
+        }
+    }
+
     private val backInWebView = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (!webViewDead && webView.canGoBack()) {
@@ -161,6 +236,7 @@ class MainActivity : ComponentActivity() {
         askedPermissions = savedInstanceState?.getBoolean(KEY_ASKED_PERMISSIONS) ?: false
         setUpWebView()
         onBackPressedDispatcher.addCallback(this, backInWebView)
+        onBackPressedDispatcher.addCallback(this, backFromFullScreen) // asked first
         render(Screen.Loading)
         // Not on a re-creation: that would add the same share again.
         if (savedInstanceState == null) receiveShare(intent)
@@ -510,6 +586,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private inner class Chrome : WebChromeClient() {
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            if (fullScreen != null) return callback.onCustomViewHidden()
+            fullScreen = view
+            leaveFullScreen = callback
+            view.keepScreenOn = true
+            view.setBackgroundColor(Color.BLACK)
+            (window.decorView as ViewGroup).addView(view) // over the page, bars and cutout included
+            with(WindowCompat.getInsetsController(window, view)) {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+            backFromFullScreen.isEnabled = true
+        }
+
+        override fun onHideCustomView() {
+            val view = fullScreen ?: return
+            fullScreen = null
+            leaveFullScreen = null
+            backFromFullScreen.isEnabled = false
+            (window.decorView as ViewGroup).removeView(view)
+            WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        }
+
         override fun onShowFileChooser(
             view: WebView?,
             filePathCallback: ValueCallback<Array<Uri>>?,
@@ -665,13 +764,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun deliverScan(text: String?) {
+    private fun deliverScan(text: String?) =
+        tellPage("ot-native-scan", if (text == null) "null" else JSONObject.quote(text))
+
+    /** An event for the page; [detail] is JSON. */
+    private fun tellPage(event: String, detail: String) {
         if (destroyed || webViewDead) return
-        val detail = if (text == null) "null" else JSONObject.quote(text)
-        webView.evaluateJavascript(
-            "window.dispatchEvent(new CustomEvent('ot-native-scan',{detail:$detail}))",
-            null,
-        )
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('$event',{detail:$detail}))", null)
     }
 
     /** The clipboard's image (a content URI and its type), if one was copied. Main thread. */
@@ -691,6 +790,19 @@ class MainActivity : ComponentActivity() {
 
     /** `window.OpenTransferAndroid` — called by the web UI on a WebView binder thread. */
     inner class Bridge {
+        /** Dark behind Android's bars while the page shows a photo or video on its dark screen. */
+        @JavascriptInterface
+        fun darkBars(on: Boolean) {
+            main.post {
+                root.setBackgroundColor(if (on) VIEWER_BACKGROUND else getColor(R.color.background))
+                val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                with(WindowCompat.getInsetsController(window, webView)) {
+                    isAppearanceLightStatusBars = !on && night != Configuration.UI_MODE_NIGHT_YES
+                    isAppearanceLightNavigationBars = isAppearanceLightStatusBars
+                }
+            }
+        }
+
         @JavascriptInterface
         fun scanQr() {
             main.post { startQrScan() }
@@ -699,6 +811,44 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openFile(name: String?) {
             main.post { openOwnFile(name) }
+        }
+
+        /** Answers with "ot-watch-picked" once a video is chosen. */
+        @JavascriptInterface
+        fun pickVideo() {
+            main.post {
+                try {
+                    pickVideo.launch(arrayOf("video/*"))
+                } catch (e: ActivityNotFoundException) {
+                    toast(R.string.no_file_picker)
+                }
+            }
+        }
+
+        /** Answers with "ot-shelf-picked" once files are chosen. An app without this hides Add. */
+        @JavascriptInterface
+        fun pickShelf() {
+            main.post {
+                try {
+                    pickShelf.launch(arrayOf("*/*"))
+                } catch (e: ActivityNotFoundException) {
+                    toast(R.string.no_file_picker)
+                }
+            }
+        }
+
+        /** Answers with "ot-folder-picked" once a folder is chosen. An app without this hides Folder. */
+        @JavascriptInterface
+        fun pickFolder() {
+            main.post {
+                withMediaLocation {
+                    try {
+                        pickFolder.launch(null)
+                    } catch (e: ActivityNotFoundException) {
+                        toast(R.string.no_file_picker)
+                    }
+                }
+            }
         }
 
         /** The system Sharesheet for a received file (the WebView has no navigator.share). */
@@ -771,6 +921,7 @@ class MainActivity : ComponentActivity() {
         /** From [ClipboardSendActivity]: files shared as text are waiting in [SharedFiles]. */
         const val ACTION_SHOW_SHARED = "io.github.itsonu.opentransfer.SHOW_SHARED"
         private const val LOG_TAG = "OpenTransfer"
+        private const val VIEWER_BACKGROUND = 0xFF0B0B0D.toInt() // .preview in app.css
         private const val KEY_ASKED_PERMISSIONS = "asked_permissions"
         private const val KEY_ASKED_MEDIA_LOCATION = "asked_media_location"
     }

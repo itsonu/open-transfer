@@ -7,8 +7,6 @@ import hmac
 import io
 import ipaddress
 import logging
-import mimetypes
-import secrets
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -33,7 +31,7 @@ from flask import (
 from werkzeug.exceptions import ClientDisconnected, HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from open_transfer import __version__, keystore, network, opener, picker
+from open_transfer import __version__, keystore, network, opener, picker, shelf, watch
 from open_transfer.archive import zip_stream
 from open_transfer.config import Config
 from open_transfer.mesh import Mesh, Viewer, visitor_identity
@@ -49,7 +47,7 @@ from open_transfer.security import (
     same_origin,
 )
 from open_transfer.serve import FILE_CSP, serve_file
-from open_transfer.storage import FileInfo, IncompleteUpload, InvalidName, Storage, StorageError
+from open_transfer.storage import IncompleteUpload, InvalidName, Storage, StorageError
 
 log = logging.getLogger("open_transfer")
 
@@ -139,7 +137,18 @@ def create_app(config: Config | None = None) -> Flask:
             return False
 
     def is_authenticated() -> bool:
-        return not config.pin or is_owner() or session.get("pin") == pin_digest
+        return (
+            not config.pin
+            or is_owner()
+            or session.get("pin") == pin_digest
+            or mesh.is_guest(session.get("wid", ""))
+        )
+
+    def let_in() -> None:
+        """They know the PIN (or scanned the QR code): this browser stays signed in."""
+        session.permanent = True
+        session["pin"] = pin_digest
+        mesh.forget_guest(session.get("wid", ""))
 
     def current_viewer() -> Viewer:
         if is_owner():
@@ -239,8 +248,7 @@ def create_app(config: Config | None = None) -> Flask:
             return wait
         if pin_matches(config.pin, supplied):
             limiter.reset(client_id())
-            session.permanent = True
-            session["pin"] = pin_digest
+            let_in()
             return True
         log.warning("Wrong PIN from %s", client_id())
         return False
@@ -382,8 +390,7 @@ def create_app(config: Config | None = None) -> Flask:
             if supplied is not None and config.pin and not is_authenticated():
                 check_pin(supplied)
             if join and config.pin and not is_authenticated() and join_token_valid(join):
-                session.permanent = True
-                session["pin"] = pin_digest
+                let_in()
             if (
                 pair
                 and not is_owner()
@@ -392,12 +399,14 @@ def create_app(config: Config | None = None) -> Flask:
             ):
                 session.permanent = True
                 session["wtrust"] = mesh.id
-            if invite and not is_owner() and mesh.redeem_invite(invite):
-                # Single-use guest link: past the PIN and trusted like a
-                # paired device, then dead — no lingering access.
-                session.permanent = True
-                session["pin"] = pin_digest
-                session["wtrust"] = mesh.id
+                mesh.forget_guest(session.get("wid", ""))
+            # In already, and to stay: this browser doesn't need the link, nor use it up.
+            stays = session.get("pin") == pin_digest if config.pin else current_viewer().trusted
+            if invite and not is_owner() and not stays and mesh.redeem_invite(invite):
+                # Single-use guest link: past the PIN for a day, but not paired.
+                session.pop("wtrust", None)
+                current = current_viewer()  # gives this browser its id
+                mesh.add_guest(current.id, current.name)
             return redirect(url_for("index"))
         return render_template("index.html", info=server_info(), version=__version__)
 
@@ -448,6 +457,7 @@ def create_app(config: Config | None = None) -> Flask:
 
     @app.post("/api/logout")
     def logout() -> Response:
+        mesh.forget_guest(session.get("wid", ""))
         session.clear()
         return jsonify({"authenticated": False})
 
@@ -680,92 +690,6 @@ def create_app(config: Config | None = None) -> Flask:
             log.info("Sent %s to %s", log_safe(path.name), client_id())
         return response
 
-    # ------------------------------------------------------- watch in the browser
-
-    # Videos the owner shares to watch (token → where it is, and whether visitors may
-    # see it yet): visitors stream them with Range requests, without the folder being
-    # shared or the file sent. A video chosen from anywhere on this computer waits
-    # unshared while its owner previews it.
-    # ponytail: in memory, so sharing ends when the app quits; persist if people ask.
-    watching: dict[str, dict[str, Any]] = {}
-
-    def watch_entry(token: str, path: Path) -> dict[str, Any]:
-        return {**FileInfo.from_path(path).to_dict(), "id": token, "url": f"/api/watch/{token}"}
-
-    def watch_list(*, everything: bool = False) -> list[dict[str, Any]]:
-        listed: dict[str, dict[str, Any]] = {}  # one per name: the list is keyed by it
-        for token, share in list(watching.items()):
-            if (share["public"] or everything) and share["path"].is_file():
-                listed.setdefault(share["path"].name, watch_entry(token, share["path"]))
-        return list(listed.values())
-
-    def watch_owner_only() -> Any:
-        if not is_owner():
-            return error(403, "owner_only", "Only the person using this device can do that.")
-        return None
-
-    def is_video_name(name: str) -> bool:
-        return (mimetypes.guess_type(name)[0] or "").startswith("video/")
-
-    @app.get("/api/watch")
-    def watch_index() -> Response:
-        return jsonify(
-            {"files": watch_list(everything=is_owner() and request.args.get("all") == "1")}
-        )
-
-    @app.post("/api/watch")
-    def watch_share() -> Any:
-        if denied := watch_owner_only():
-            return denied
-        path = storage.resolve(str((request.get_json(silent=True) or {}).get("name", "")))
-        if not is_video_name(path.name):
-            return error(400, "not_a_video", "Only videos can be shared to watch.")
-        token = next((t for t, s in list(watching.items()) if s["path"] == path), None)
-        token = token or secrets.token_urlsafe(12)
-        watching[token] = {"path": path, "public": True}
-        log.info("Sharing %s to watch", log_safe(path.name))
-        return jsonify({"id": token}), 201
-
-    @app.post("/api/watch/pick")
-    def watch_pick() -> Any:
-        """Choose a video anywhere on this computer. Not shared until ``share`` is called."""
-        if denied := watch_owner_only():
-            return denied
-        if not picker.available():
-            return error(501, "no_picker", "This computer can’t show a file dialog.")
-        path = picker.pick_video()
-        if path is None:
-            return jsonify({"canceled": True})
-        if not path.is_file() or not is_video_name(path.name):
-            return error(400, "not_a_video", "Only videos can be shared to watch.")
-        token = secrets.token_urlsafe(12)
-        watching[token] = {"path": path.resolve(), "public": False}
-        return jsonify(watch_entry(token, path)), 201
-
-    @app.post("/api/watch/<token>/share")
-    def watch_publish(token: str) -> Any:
-        if denied := watch_owner_only():
-            return denied
-        if token not in watching:
-            abort(404, "This video isn’t there any more.")
-        watching[token]["public"] = True
-        log.info("Sharing %s to watch", log_safe(watching[token]["path"].name))
-        return jsonify({"ok": True})
-
-    @app.delete("/api/watch/<token>")
-    def watch_stop(token: str) -> Any:
-        if denied := watch_owner_only():
-            return denied
-        watching.pop(token, None)
-        return jsonify({"ok": True})
-
-    @app.get("/api/watch/<token>")
-    def watch_stream(token: str) -> Response:
-        share = watching.get(token)
-        if not share or not (share["public"] or is_owner()) or not share["path"].is_file():
-            abort(404, "This video isn’t shared any more.")
-        return serve_file(share["path"], inline=True)
-
     @app.post("/api/files/<path:name>/<any(open, reveal):action>")
     def open_locally(name: str, action: str) -> Response:
         """Open a file with its default app, or show it in its folder, on this machine."""
@@ -794,4 +718,6 @@ def create_app(config: Config | None = None) -> Flask:
         share_url=share_url,
         join_token=join_token,
     )
+    watch.register(app, mesh, storage, is_owner=is_owner)
+    shelf.register(app, mesh, storage, is_owner=is_owner)
     return app

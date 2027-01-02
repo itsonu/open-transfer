@@ -8,7 +8,7 @@ const KIND_ICON = {
   image: "image", video: "video", audio: "audio", archive: "archive", document: "doc",
   spreadsheet: "table", presentation: "slides", code: "code", app: "app", other: "file",
 };
-const STATUS = { failed: "Failed", declined: "Declined", canceled: "Canceled", expired: "No answer", partial: "Partly sent", not_sent: "Not sent" };
+const STATUS = { failed: "Failed", declined: "Declined", canceled: "Canceled", expired: "No answer", not_sent: "Not sent" };
 const THUMBS_KEY = "ot-thumbs";
 const THUMBS_MAX = 40;
 
@@ -51,9 +51,10 @@ function filters() {
   };
 }
 
-/** A visitor's own list, in the same shape as the app's history. */
+/** A visitor's own list, in the same shape as the app's history. What's still under "Sent to you" is listed there. */
 function localEntries() {
-  return loadHistory().map((e, i) => ({
+  const here = new Set((state.inbox || []).map((f) => f.name));
+  return loadHistory().filter((e) => !e.files?.some((name) => here.has(name))).map((e, i) => ({
     id: `local-${i}`,
     at: (e.when || Date.now()) / 1000,
     kind: "transfer",
@@ -165,7 +166,9 @@ function badge(e, sent) {
   const dir = ok ? (sent ? "up" : "down") : e.status === "failed" ? "failed" : "off";
   // An offer to us that ran out: we may have answered and the sender never started.
   const missed = !sent && e.status === "expired" ? "Not received" : STATUS[e.status] || e.status;
-  return h("span", { class: "history-dir", dataset: { dir } }, ok ? (sent ? "Sent" : "Received") : missed);
+  const got = (e.devices || []).filter((d) => d.status === "done").length;
+  const said = e.status === "partial" ? `${got} of ${e.devices.length} delivered` : missed;
+  return h("span", { class: "history-dir", dataset: { dir } }, ok ? (sent ? "Sent" : "Received") : said);
 }
 
 function render(total) {
@@ -187,7 +190,9 @@ function render(total) {
     devices.replaceChildren(h("option", { value: "" }, "All devices"), ...options.map(([id, name]) => h("option", { value: id }, name)));
     devices.value = options.some(([id]) => id === chosen) ? chosen : "";
   }
-  $("#history-meta").textContent = activity.entries.length ? plural(activity.entries.length, narrowed ? "match" : "item") : "";
+  const count = activity.entries.length;
+  $("#history-meta").textContent = !count ? "" : f.q || f.device ? `${count} ${count === 1 ? "match" : "matches"}` : plural(count, "item");
+  $("#history-empty").textContent = f.q || f.device || f.direction !== "sent" ? "Nothing matches." : "Nothing sent yet.";
   $("#history-empty").hidden = activity.entries.length > 0;
   list.hidden = activity.entries.length === 0;
   const thumbs = loadThumbs();
@@ -206,11 +211,26 @@ function render(total) {
 
 // ---------------------------------------------------------------- setup
 
+/** All, Received (the files themselves) or Sent: what Activity shows on this device's own window. */
+export function showActivity(which) {
+  $("#main-view").dataset.show = which;
+  for (const b of document.querySelectorAll("#activity-show button")) b.setAttribute("aria-pressed", String(b.dataset.show === which));
+  const direction = which === "sent" ? "sent" : "";
+  if ($("#history-direction").value === direction) return;
+  $("#history-direction").value = direction;
+  refreshActivity();
+}
+
 export function initActivity() {
   const later = () => {
     clearTimeout(activity.timer);
     activity.timer = setTimeout(refreshActivity, 200);
   };
+  $("#activity-show").addEventListener("click", (event) => {
+    const which = event.target.closest("button")?.dataset.show;
+    if (which) showActivity(which);
+  });
+  $("#history-direction").closest("label").hidden = owner(); // All, Received, Sent do this there
   $("#history-search").addEventListener("input", later);
   $("#history-device").addEventListener("change", refreshActivity);
   $("#history-direction").addEventListener("change", refreshActivity);

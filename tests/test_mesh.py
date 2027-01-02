@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import http.cookiejar
+import http.server
 import json
 import os
 import random
 import socket
 import struct
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -402,6 +404,45 @@ def test_offer_to_offline_device_fails_cleanly(make_node: NodeFactory) -> None:
     b.stop()
     job = send(alice, [bravo], [("a.txt", b"x")])
     wait_for(lambda: target_states(alice, job) == {"Bravo": "failed"})
+
+
+def test_an_answer_that_is_not_http_fails_cleanly(make_node: NodeFactory) -> None:
+    """Something else took the device's address: the send used to say "offering" for good."""
+    a, b = make_node("Alpha"), make_node("Bravo")
+    alice = owner(a)
+    info = {**owner(b)("GET", "/api/p2p/v1/info")[1], "id": "d-" + "ab" * 12, "name": "Odd"}
+
+    class Odd(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            if self.path.endswith("/offers"):
+                self.wfile.write(b"this is not http\r\n\r\n")
+                return
+            body = json.dumps({**info, "port": server.server_port}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_POST = do_GET
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Odd) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            address = f"127.0.0.1:{server.server_port}"
+            assert alice("POST", "/api/devices", {"address": address})[0] == 200
+            job = send(alice, [str(info["id"])], [("a.txt", b"x")])
+            wait_for(lambda: target_states(alice, job) == {"Odd": "failed"})
+        finally:
+            server.shutdown()
+
+
+def test_an_address_with_a_line_break_gets_a_clear_answer(make_node: NodeFactory) -> None:
+    status, data = owner(make_node("Alpha"))("POST", "/api/devices", {"address": "127.0.0.1\n:9"})
+    assert (status, data["error"]["code"]) == (400, "bad_address")
 
 
 def test_sizes_must_match_the_offer(make_node: NodeFactory) -> None:

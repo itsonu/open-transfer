@@ -53,7 +53,7 @@
 
 ### Option 1 — Download the app (no Python needed)
 
-Install it on each device from the [latest release](https://github.com/itsonu/open-transfer/releases/latest). Open it on two devices on the same Wi‑Fi and they appear in each other's **Nearby devices**.
+Install it on each device from the [latest release](https://github.com/itsonu/open-transfer/releases/latest). Open it on two devices on the same Wi‑Fi and they appear on each other's **Send** screen.
 
 | Device | File | First launch |
 | ------ | ---- | ------------ |
@@ -156,8 +156,8 @@ Your browser opens and the terminal shows the address and a QR code:
 
 ## How it works for your users
 
-1. **Open** Open Transfer on your devices. Each one shows the others under **Nearby devices** within a second or two.
-2. **Pick** who gets the files — tap one device, several, or **Select all** — and choose or drop files. (Or drop files straight onto a device, onto any selected device to send to all of them, or onto **Everyone nearby**.) Sending to everyone asks you to confirm first. Star the devices you use most: favorites stay first and get a one-tap send button (**Alt+1…9**).
+1. **Open** Open Transfer on your devices. Each one shows the others on **Send** within a second or two.
+2. **Pick** who gets the files — tap one device, several, or **Select all** — and choose or drop files. (Or drop files straight onto a device, onto any selected device to send to all of them, or onto **Everyone nearby**.) Sending to everyone asks you to confirm first. The **…** on a device has the rest: send files straight to it, make it a favorite (favorites stay first, and **Alt+1…9** sends to them), pair it or remove the pairing. The **…** beside **Choose files** sends text or a folder.
 3. **Accept** on the other side: "Gaming PC wants to send you 3 files". Paired devices skip this step.
 
 Any device can send to any other — there's no host or server role. A phone without the app scans the QR code under **Add device** and joins from its browser.
@@ -171,7 +171,7 @@ Any device can send to any other — there's no host or server role. A phone wit
 - Each device shows its **name, type and platform**; rename yours in one tap
 - Send to **one, several or all** devices; recipients are always shown before you send, and sending to everyone needs a confirmation
 - **Accept / Decline** prompt on the receiver with the sender, file names and sizes; offers expire after 2 minutes
-- **Pairing** with a QR code or 6-digit code (SRP: nothing on the Wi‑Fi lets anyone test a guess; it only works while Add device is open); paired devices auto-accept. Owners can also mint a **single-use guest link** (past the PIN, expires in 10 minutes)
+- **Pairing** with a QR code or 6-digit code (SRP: nothing on the Wi‑Fi lets anyone test a guess; it only works while Add device is open); paired devices auto-accept. Owners can also mint a **single-use guest link** (works once, within 10 minutes; the guest gets past the PIN for a day, and their files ask first)
 - **Paired-only** mode (like AirDrop's "Contacts only"), and add-by-address where multicast is blocked
 - Browsers without the app join a device's group by QR code and can send and receive too — **browser to browser goes direct** over WebRTC (falls back to the app if the network blocks it). Add the page to the home screen to use it like an app.
 
@@ -191,7 +191,8 @@ Any device can send to any other — there's no host or server role. A phone wit
 - Native windows on Windows and macOS, a native shell on Android (file picker, QR scanner, notifications, **Share → Open Transfer** from any app)
 - Clear states everywhere: looking-for-devices radar, waiting / accepted / sending / delivered per device, reconnecting indicator, errors with reasons
 - Preview photos, videos, audio, PDFs and text in the app; a grid view with filters; a ⋯ menu per file (copy, share, open, show in folder)
-- **Watch a video on another device without sending it**: choose any video on this computer (**Choose a video…** under *Watch on another device*), play it here first, then **Share to watch**. Browsers on your network that open this device's address stream it and can jump around in it; the file is never copied and nothing else in the folder is visible. Sharing ends when you stop it or quit the app. (Desktop app and `open-transfer` on a computer with a screen; on Android, send the video instead.)
+- **Watch a video on another device without sending it**: under **Watch**, **Share a video…** picks any video on this device; play it here first, then **Share to watch**. It appears by itself on your paired devices, where one tap plays it (end-to-end encrypted), and in browsers that open this device's address. They can jump around in it; the file is never copied and nothing else in the folder is visible. Sharing ends when you stop it or quit the app.
+- **Open a file on your other devices without sending it**: under **Shelf**, **Add** any file and choose which paired devices can open it. They find it under **From my devices**, where one tap plays or opens it (end-to-end encrypted). The file stays where it is, and you can take it back at any time.
 - Before sending, **Preview** shows the chosen photos and videos full screen
 - Every file checked with SHA-256 between apps; choose to keep both, skip or replace files you already have; notifications in the background
 - Activity: searchable history of what was sent and received, grouped by day; a send queue; connection quality per device

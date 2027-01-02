@@ -42,6 +42,7 @@ import secrets
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
@@ -95,7 +96,10 @@ PEER_STALE = 15.0  # an app we haven't heard from for this long is "not nearby"
 PEER_FORGET = 120.0  # …and is dropped from the list (paired apps stay, greyed out)
 VISITOR_STALE = 25.0  # browsers poll every 1.5 s, hidden tabs every 10 s
 VISITOR_FORGET = 24 * 3600.0
+GUEST_TTL = 24 * 3600.0  # a guest is signed out this long after using their link
 HELLO_EVERY = 6.0
+SLOW_ANSWER = 150.0  # ms. "Fair" is normal for a phone on Wi-Fi, and a single late answer too:
+SLOW_AFTER = 10.0  # the page says "Slow connection" when every answer is late for this long
 NETWORK_CHECK_EVERY = 60.0  # how often Windows is asked whether the Wi-Fi is "Public"
 HELLO_TIMEOUT = 3.0  # seconds a hello may take before we give up on it
 MOVE_CHECK_EVERY = 30.0  # seconds between challenges to one claimed new address
@@ -105,11 +109,11 @@ FINISHED_KEEP = 90.0  # finished transfers stay in the UI this long
 PAIR_CODE_TTL = 600.0
 PAIR_WINDOW = 30.0  # a code works this long after the Add device page last renewed it
 STALL_TIMEOUT = 60.0  # a receiver that takes no data for this long is dropped
+RECONNECT_FOR = 60.0  # a big send keeps trying this long when the link is gone
+FINISH_RATE = 50_000_000  # bytes/s a slow receiver checks and saves a whole file at
+PIECES_AT_ONCE = 3  # of a big file: one by one, the Wi-Fi idles while each is answered
 RECEIVE_IDLE = 600.0  # an incoming transfer with no new bytes for this long has stalled
 CHUNK = 256 * 1024
-FAST_CHUNK = (
-    1024 * 1024
-)  # a fast send moves bigger pieces: 15-45% quicker, noisy (scripts/bench_encryption.py)
 MAX_FILES = 1000
 MAX_VISITORS = 500
 MAX_INCOMING = 200
@@ -176,6 +180,7 @@ class Peer:
     accepts: str = "everyone"
     kx: str = ""  # its per-run X25519 key (hex): unpaired transfers to it are encrypted to it
     rtt: float = -1.0  # round trip of the last hellos, in ms (smoothed); -1 = unknown
+    slow_since: float = 0.0  # every hello since then was answered late; 0 = the last one wasn't
     # Our last hello got no answer although we hear it on the network: usually its
     # firewall (Windows on a "Public" network). None until we've tried.
     reachable: bool | None = None
@@ -224,6 +229,7 @@ class IncomingFile:
     verified: bool = False
     hasher: Any = field(default=None, repr=False)  # chunked: hash of the bytes so far, in order
     hashed: int = 0
+    saving: bool = False  # chunked: every piece is here, and it's being put in its place
 
 
 @dataclass
@@ -247,7 +253,7 @@ class IncomingSession:
     recorded: bool = False  # written to history
     on_duplicate: str = "rename"  # files already here: "rename" (keep both), "skip" or "replace"
     retry: bool = False  # asked again after a failure: what already arrived is skipped
-    fast: bool = False  # unencrypted on purpose: only a person's yes lets it in
+    fast: bool = False  # an older app's unencrypted send: only a person's yes lets it in
     enc_salt: bytes = field(default=b"", repr=False)  # ot-file/2: only encrypted bytes accepted
     enc_base: bytes = field(default=b"", repr=False)  # the session key (dropped when it's over)
     signals_out: int = 0  # WebRTC messages sent and the last one taken (counts against replays)
@@ -261,6 +267,71 @@ class IncomingSession:
     @property
     def received(self) -> int:
         return sum(f.received for f in self.files)
+
+
+class _Link:
+    """Connections to one receiver, kept open for the next piece or file of a transfer.
+
+    Opening one costs a round trip, and a new one starts slow: on Wi-Fi that answers
+    late, a connection per piece spends most of its time waiting."""
+
+    KEEP = 5.0  # seconds unused; the receiver closes after 60
+
+    def __init__(self) -> None:
+        self._idle: list[tuple[http.client.HTTPConnection, float]] = []
+
+    def request(
+        self,
+        peer: Peer,
+        method: str,
+        path: str,
+        body: Any,
+        headers: dict[str, str],
+        *,
+        timeout: float = STALL_TIMEOUT,
+        connect_timeout: float = 0.0,
+        blocksize: int = CHUNK,
+    ) -> tuple[int, bytes]:
+        """One request; any way the connection can fail is an OSError."""
+        conn = self._take()
+        try:
+            if conn is None:
+                conn = http.client.HTTPConnection(
+                    peer.host, peer.port, timeout=connect_timeout or timeout
+                )
+                conn.connect()
+            conn.sock.settimeout(timeout)
+            conn.blocksize = blocksize
+            conn.request(method, path, body=body, headers=headers, encode_chunked=False)
+            res = conn.getresponse()
+            raw = res.read(2_000_000)
+        except BaseException as exc:
+            if conn is not None:
+                conn.close()
+            if isinstance(exc, http.client.HTTPException) and not isinstance(exc, OSError):
+                raise ConnectionError("The connection was lost.") from exc
+            raise
+        if conn.sock is not None and res.isclosed():  # read to its end, and not "close"
+            self._idle.append((conn, time.monotonic()))
+        else:
+            conn.close()
+        return res.status, raw
+
+    def _take(self) -> http.client.HTTPConnection | None:
+        while self._idle:
+            try:
+                conn, since = self._idle.pop()
+            except IndexError:  # another file of this send took it
+                break
+            if time.monotonic() - since < self.KEEP:
+                return conn
+            conn.close()
+        return None
+
+    def close(self) -> None:
+        while self._idle:
+            with contextlib.suppress(IndexError):
+                self._idle.pop()[0].close()
 
 
 @dataclass
@@ -287,6 +358,8 @@ class Delivery:
     enc_auth: bool = False  # …and the handshake was authenticated by the pair key
     signals_out: int = 0
     signals_in: int = 0
+    reconnecting: bool = False  # the link is gone for now and we keep trying
+    link: _Link = field(default_factory=lambda: _Link(), repr=False)
 
     def view_state(self) -> str:
         if self.canceled:
@@ -315,7 +388,10 @@ class Job:
     active: float = 0.0  # when the last byte went out (its window may have closed since)
     recorded: bool = False  # written to history
     retry: bool = False  # a Retry: receivers skip the files they already have
-    fast: bool = False  # sent without encryption, for a link the sender trusts: receivers ask first
+    send_id: str = ""  # made by the page: asked again with it, this is the send it gets
+    paused: bool = False  # by the page: nothing more goes out until it goes on
+    relaying: set[int] = field(default_factory=set)  # files on their way to the receivers
+    asked: int = 0  # how often the page asked again how one of those ended
 
 
 # ====================================================================== mesh
@@ -357,6 +433,14 @@ class Mesh:
         self._relay_chunks = ChunkSessions(state / "relay-chunks")
         self._relay_meta: dict[str, dict[str, object]] = {}
         self._invites: dict[str, dict[str, object]] = {}
+        # Let in by a link: visitor id → {name, until}. Here and not in their cookie, so
+        # they can be removed, and so visiting again doesn't make it last longer.
+        self._guests_path = state / "guests.json"
+        self._guests: dict[str, dict[str, Any]] = {
+            key: {"name": clean_name(item.get("name")), "until": float(item["until"])}
+            for key, item in _read_json(self._guests_path).items()
+            if isinstance(item, dict) and isinstance(item.get("until"), (int, float))
+        }
         self._lock = threading.RLock()
         self._peers: dict[str, Peer] = {}
         self._visitors: dict[str, Visitor] = {}
@@ -364,6 +448,7 @@ class Mesh:
         self._incoming: dict[str, IncomingSession] = {}
         self._jobs: dict[str, Job] = {}
         self._listeners: list[Listener] = []
+        self._offered: set[str] = set()  # requests the listeners heard of, until they're over
         self._signatures = SignatureChecker()
         self._pair_limiter = RateLimiter(attempts=5, window=60)
         self._pair_pending: dict[str, tuple[srp.Server, dict[str, Any], str, float]] = {}
@@ -394,6 +479,12 @@ class Mesh:
             meet=self._meet,
             clients=ClientStore(state),
         )
+        # Here, not at the top: both of them name Mesh in their types.
+        from open_transfer.shelf import Shelf
+        from open_transfer.watch import Watch
+
+        self.watch = Watch(self)
+        self.shelf = Shelf(self, state)
 
     # ------------------------------------------------------------- lifecycle
 
@@ -467,7 +558,8 @@ class Mesh:
             )
 
     def add_listener(self, listener: Listener) -> None:
-        """Get told about ``"offer"`` and ``"received"`` events (desktop/Android notifications)."""
+        """Get told about ``"offer"``, ``"offer_over"`` and ``"received"`` events
+        (desktop/Android notifications)."""
         self._listeners.append(listener)
 
     def _emit(self, event: str, data: dict[str, Any]) -> None:
@@ -476,6 +568,15 @@ class Mesh:
                 listener(event, data)
             except Exception:
                 log.debug("listener failed for %s", event, exc_info=True)
+
+    def _offers_over(self) -> None:
+        """Answered (on any screen), taken back or expired: its notification can go."""
+        with self._lock:
+            waiting = {s.id for s in self._incoming.values() if s.state == PENDING}
+            over = self._offered - waiting
+            self._offered &= waiting
+        for session_id in over:
+            self._emit("offer_over", {"id": session_id})
 
     # ---------------------------------------------------------------- wire
 
@@ -506,6 +607,8 @@ class Mesh:
             "accepts": "paired" if self.config.paired_only else "everyone",
             "enc": filecrypt.VERSION,
             "kx": self.kx_public.hex(),
+            "watch": self.watch.rev,
+            "shelf": self.shelf.rev,
             **({"pairing": True} if self.pairing_open else {}),
         }
         if include_visitors:
@@ -539,6 +642,7 @@ class Mesh:
         body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         timeout: float = 5.0,
+        link: _Link | None = None,
     ) -> tuple[int, dict[str, Any]]:
         data = json.dumps(body).encode() if body is not None else b""
         all_headers = {"Accept": "application/json", "User-Agent": f"open-transfer/{__version__}"}
@@ -549,16 +653,23 @@ class Mesh:
             all_headers["X-OT-From"] = self.id
             all_headers["X-OT-Auth"] = sign(bytes.fromhex(trusted.key), method, path, self.id, data)
         all_headers.update(headers or {})
-        conn = http.client.HTTPConnection(peer.host, peer.port, timeout=timeout)
         status = 0
         raw = b""
-        try:
-            conn.request(method, path, body=data or None, headers=all_headers)
-            res = conn.getresponse()
-            raw = res.read(2_000_000)
-            status = res.status
-        finally:
-            conn.close()
+        if link is not None:
+            status, raw = link.request(
+                peer, method, path, data or None, all_headers, timeout=timeout
+            )
+        else:
+            conn = http.client.HTTPConnection(peer.host, peer.port, timeout=timeout)
+            try:
+                conn.request(method, path, body=data or None, headers=all_headers)
+                res = conn.getresponse()
+                raw = res.read(2_000_000)
+                status = res.status
+            except http.client.HTTPException as exc:  # not HTTP: something else is there now
+                raise ConnectionError("The connection was lost.") from exc
+            finally:
+                conn.close()
         try:
             parsed = json.loads(raw) if raw else {}
         except ValueError:
@@ -625,6 +736,10 @@ class Mesh:
             if is_new:
                 log.info("Found %s (%s) at %s", log_safe(peer.name), peer.platform, peer.address)
         self.trust.rename(peer_id, peer.name, peer.form, peer.platform)
+        if "watch" in info:  # not in a short multicast announcement
+            self.watch.heard(peer, info["watch"])
+        if "shelf" in info:
+            self.shelf.heard(peer, info["shelf"])
         if is_new and self.trust.get(peer_id):
             self._submit(lambda: self.sync.peer_online(peer_id))
         return peer
@@ -671,6 +786,7 @@ class Mesh:
             peer.last_seen = 0.0
             peer.left_at = time.monotonic()
             peer.visitors = []
+            peer.slow_since = 0.0
 
     def _check_gone(self, peer: Peer) -> None:
         if not self._hello(peer):
@@ -727,13 +843,26 @@ class Mesh:
             with self._lock:
                 if updated.reachable is not True:
                     updated.reachable = True
+                    updated.slow_since = 0.0
                     self._bump()
                 if isinstance(reaches_us, bool) and updated.reaches_us is not reaches_us:
                     updated.reaches_us = reaches_us
                     if not reaches_us:
                         log.warning("%s can't reach this device", log_safe(updated.name))
                     self._bump()
-                updated.rtt = took if updated.rtt < 0 else updated.rtt * 0.7 + took * 0.3
+                moved = [
+                    self.watch.moved,
+                    self.shelf.moved,
+                    *(j.active for j in self._jobs.values()),
+                ]
+                moved += [s.active for s in self._incoming.values()]
+                if started - max(moved) < HELLO_EVERY:
+                    # Files on their way: a busy link answers late, however fast it is.
+                    updated.slow_since = 0.0
+                else:
+                    updated.rtt = took if updated.rtt < 0 else updated.rtt * 0.7 + took * 0.3
+                    late = took >= SLOW_ANSWER
+                    updated.slow_since = (updated.slow_since or started) if late else 0.0
         return True
 
     def handle_hello(
@@ -850,6 +979,10 @@ class Mesh:
             visitor.address = address
             visitor.trusted, visitor.secure = trusted, secure
             visitor.last_seen = time.monotonic()
+            guest = self._guests.get(visitor_id)
+            if guest and guest["name"] != name:
+                guest["name"] = name
+                self._save_guests()
         if changed:
             self._bump()
         return visitor
@@ -1254,6 +1387,11 @@ class Mesh:
         with self._lock:
             return {p.id for p in self._peers.values() if p.online}
 
+    def paired_online(self) -> list[Peer]:
+        with self._lock:
+            online = [p for p in self._peers.values() if p.online]
+        return [p for p in online if self.trust.get(p.id)]
+
     def _describe_peer(self, device_id: str) -> dict[str, Any] | None:
         with self._lock:
             peer = self._peers.get(device_id)
@@ -1486,16 +1624,17 @@ class Mesh:
                 visitor = self._visitors.get(target)
             if visitor is None or not visitor.online:
                 raise MeshError(404, "not_here", "That device isn’t connected anymore.")
-        if owner_target and self.config.paired_only and not paired:
+        guest = local and self.is_guest(str(origin.get("id")))  # invited: may ask
+        if owner_target and self.config.paired_only and not paired and not guest:
             raise MeshError(
                 403, "paired_only", f"{self.identity.name} only accepts files from paired devices."
             )
-        if self.config.encrypted_only and not local and not enc_salt and not fast:
+        if self.config.encrypted_only and not local and not enc_salt:
+            fix = "Turn off Fast" if fast else "Update Open Transfer on this device"
             raise MeshError(
                 403,
                 "encrypted_only",
-                f"{self.identity.name} takes only encrypted transfers. "
-                "Update Open Transfer on this device to send to it.",
+                f"{self.identity.name} takes only encrypted transfers. {fix} to send to it.",
             )
         session = IncomingSession(
             id=secrets.token_urlsafe(9),
@@ -1539,6 +1678,8 @@ class Mesh:
                 session.total,
             )
             self._emit("offer", self._incoming_view(session))
+            with self._lock:
+                self._offered.add(session.id)
         return session
 
     def open_offer(
@@ -1659,6 +1800,7 @@ class Mesh:
             else:
                 session.state, session.finished = DECLINED, time.monotonic()
                 session.reason = "Declined"
+        self._offers_over()
         return session
 
     def cancel_incoming(self, session_id: str, viewer: Viewer | None, *, secret: str = "") -> None:
@@ -1672,6 +1814,7 @@ class Mesh:
                 return
             session.state, session.finished = CANCELED, time.monotonic()
             session.reason = "Canceled by the sender" if viewer is None else "Canceled"
+        self._offers_over()
 
     def offer_status(self, session_id: str, secret: str) -> dict[str, Any]:
         session = self._session_by_secret(session_id, secret)
@@ -1848,7 +1991,7 @@ class Mesh:
         files: list[dict[str, Any]],
         *,
         retry: bool = False,
-        fast: bool = False,
+        send_id: str = "",
     ) -> Job:
         clean = _clean_files(files)
         targets = list(dict.fromkeys(t for t in targets if isinstance(t, str)))
@@ -1867,9 +2010,12 @@ class Mesh:
             files=[{"name": f.name, "size": f.size, "mime": f.mime} for f in clean],
             deliveries=deliveries,
             retry=retry,
-            fast=fast,
+            send_id=send_id,
         )
         with self._lock:
+            for j in self._jobs.values():  # a double click, or our answer got lost
+                if send_id and j.send_id == send_id and j.owner == viewer.id:
+                    return j
             self._jobs[job.id] = job
         for target_id, delivery in deliveries.items():
             if delivery.state != "offering":
@@ -1956,12 +2102,8 @@ class Mesh:
         trusted = self.trust.get(peer.id)
         # Every app that encrypts advertises its per-run key: a handshake to it, keyed by
         # the pair key too when paired (authenticated), or a one-off (not verified).
-        # A fast send (the sender's choice, for this one send) skips it; the receiver must say yes.
-        fast = job.fast and delivery.target.get("kind") == "app"
-        salt = bytes.fromhex(filecrypt.new_salt()) if peer.kx and not fast else b""
-        if fast:
-            body["fast"] = True
-        elif self.config.encrypted_only and not salt:
+        salt = bytes.fromhex(filecrypt.new_salt()) if peer.kx else b""
+        if self.config.encrypted_only and not salt:
             delivery.state, delivery.reason = FAILED, _cant_encrypt(peer.name)
             return
         handshake = None
@@ -2013,12 +2155,8 @@ class Mesh:
                 delivery.encrypted, delivery.enc_auth = True, trusted is not None
         del handshake  # our ephemeral key goes with it
         # It speaks ot-file/2 yet this answer says not: someone in between. Never fall back.
-        downgraded = (
-            bool(((trusted and trusted.enc) or salt) and not delivery.encrypted) and not fast
-        )
-        refused = (
-            self.config.encrypted_only and not delivery.encrypted and not fast
-        )  # an older paired app
+        downgraded = bool(((trusted and trusted.enc) or salt) and not delivery.encrypted)
+        refused = self.config.encrypted_only and not delivery.encrypted  # an older paired app
         if downgraded or refused or job.canceled or delivery.canceled:
             # Canceled while the offer was on its way: withdraw it now we know its id.
             if downgraded:
@@ -2129,10 +2267,9 @@ class Mesh:
             sink.start()
         received = 0
         hasher = hashlib.sha256()
-        piece = FAST_CHUNK if job.fast else CHUNK
         try:
             while True:
-                chunk = stream.read(piece)
+                chunk = stream.read(CHUNK)
                 if not chunk:
                     break
                 received += len(chunk)
@@ -2201,13 +2338,26 @@ class Mesh:
         return self._mark_kept(job, index)
 
     def _verify_sinks(self, sinks: list[_Sink], index: int, digest: str) -> None:
+        """``digest`` is the whole file's, also when a sink stopped early."""
         for sink in sinks:
             if sink.ok and sink.delivery.session is None:
                 problem = self._verify_remote(sink.delivery, index, digest, sink.size)
                 if problem:
                     sink.ok, sink.error = False, problem
+            elif sink.lost:  # only the answer, maybe: then the file is there
+                self._verify_remote(sink.delivery, index, digest, sink.size, timeout=5.0)
+                if index in sink.delivery.verified:
+                    sink.ok, sink.error = True, ""
 
-    def _verify_remote(self, delivery: Delivery, index: int, digest: str, size: int) -> str:
+    def _verify_remote(
+        self,
+        delivery: Delivery,
+        index: int,
+        digest: str,
+        size: int,
+        *,
+        timeout: float = STALL_TIMEOUT,
+    ) -> str:
         """Ask the receiving app whether what it wrote has our checksum ("" = fine)."""
         peer = delivery.peer
         if peer is None:
@@ -2226,7 +2376,8 @@ class Mesh:
                 f"{P2P}/offers/{delivery.remote_id}/files/{index}/verify",
                 body=claim,
                 headers={"X-OT-Secret": delivery.remote_secret},
-                timeout=STALL_TIMEOUT,
+                timeout=timeout,
+                link=delivery.link,
             )
         except OSError:
             return ""  # couldn't ask: says nothing about the file
@@ -2250,6 +2401,8 @@ class Mesh:
                     delivery.state = DONE
             elif delivery.session is None and delivery.state not in {CANCELED, DECLINED}:
                 delivery.state, delivery.reason = FAILED, sink.error or "Transfer failed"
+            if delivery.view_state() in FINAL:
+                delivery.link.close()
             results[sink.target_id] = {"ok": ok, "error": sink.error}
         if all(d.view_state() in FINAL for d in job.deliveries.values()):
             job.finished = time.monotonic()
@@ -2299,6 +2452,8 @@ class Mesh:
             raise MeshError(404, "not_found", "No such file in this transfer.")
         if index in job.relayed:  # a resumed upload re-sending a piece: already done
             return dict(job.relayed[index])
+        if index in job.relaying:
+            return self._relay_ended(job, index)
         job.started = job.started or time.monotonic()
         job.active = time.monotonic()
         size = int(job.files[index]["size"])
@@ -2342,7 +2497,31 @@ class Mesh:
                 "done": False,
                 "ranges": info.get("ranges", []),
             }
-        return self._relay_complete(job, index, upload_id, size)
+        with self._lock:
+            first = index not in job.relaying
+            job.relaying.add(index)
+        if not first:
+            return self._relay_ended(job, index)
+        try:
+            return self._relay_complete(job, index, upload_id, size)
+        finally:
+            job.relaying.discard(index)
+
+    def _relay_ended(self, job: Job, index: int) -> dict[str, Any]:
+        """Paused and resumed, the page sends a piece again to hear how the file ended:
+        wait for the send that's on its way. Only the newest one asking waits, so
+        pressing Pause many times can't use up the server's threads."""
+        with self._lock:
+            asked = job.asked = job.asked + 1
+        while index in job.relaying:
+            if job.asked > asked:
+                raise MeshError(409, "asked_again", "Another request is waiting for this file.")
+            time.sleep(0.2)
+        if index in job.relayed:
+            return dict(job.relayed[index])
+        if job.canceled:
+            raise MeshError(410, CANCELED, "This transfer was canceled.")
+        raise MeshError(409, "no_receivers", "Nobody accepted this transfer.")
 
     def _relay_complete(self, job: Job, index: int, upload_id: str, size: int) -> dict[str, Any]:
         """The last chunk arrived: stream the assembled file to every receiver.
@@ -2439,11 +2618,8 @@ class Mesh:
                             chunk = src.read(RESUMABLE_CHUNK_SIZE)
                             if not chunk:
                                 break
-                            hasher.update(chunk)
-                            live = [s for s in small_sinks if s.alive]
-                            if not live or job.canceled:
-                                break
-                            for sink in live:
+                            hasher.update(chunk)  # all of it, for _verify_sinks
+                            for sink in [s for s in small_sinks if s.alive]:
                                 sink.feed(chunk)
                 except OSError as exc:
                     for sink in small_sinks:
@@ -2493,15 +2669,14 @@ class Mesh:
     def _push_chunked(
         self, peer: Peer, delivery: Delivery, path: object, size: int, job: Job, index: int
     ) -> tuple[bool, str, str]:
-        """Send a staged file to one app in 2 MiB pieces with per-chunk retry.
+        """Send a staged file to one app in 2 MiB pieces, PIECES_AT_ONCE on their way.
 
-        Returns (ok, error, checksum of what was sent)."""
+        A link that drops is tried again for RECONNECT_FOR seconds, from the pieces it
+        was at. Returns (ok, error, checksum of what was sent)."""
         from pathlib import Path as _Path
 
         from open_transfer.chunks import CHUNK_SIZE as _CHUNK
 
-        src = _Path(str(path))
-        offset = 0
         # Progress counts the whole job: the files before this one, then this one so far.
         before = sum(int(f["size"]) for f in job.files[:index])
         hasher = hashlib.sha256()
@@ -2509,75 +2684,107 @@ class Mesh:
             cipher = self._send_cipher(delivery, index, size) if delivery.encrypted else None
         except MeshError as exc:
             return False, str(exc), ""
-        try:
-            with src.open("rb") as fh:
-                while offset < size:
-                    if job.canceled or delivery.canceled or self._stop.is_set():
-                        return False, "Canceled", ""
-                    end = min(offset + _CHUNK, size)
-                    fh.seek(offset)
-                    data = fh.read(end - offset)
-                    if not data:
-                        return False, "Couldn’t read the staged file.", ""
-                    # Content-Range stays in plaintext positions; pieces are whole records.
-                    body = cipher.encrypt_range(offset, data) if cipher else data
-                    for attempt in range(4):
-                        conn = http.client.HTTPConnection(
-                            peer.host, peer.port, timeout=STALL_TIMEOUT, blocksize=_CHUNK
+        lock = threading.Lock()
+        alone = threading.Lock()  # tried again one by one: a very slow link can't carry three
+        moved, sent = time.monotonic(), 0
+        errors: list[str] = []  # the first one ends the send, and stops the other pieces
+
+        def over() -> bool:  # FAILED: it was paused, or stood still, for too long
+            ended = delivery.canceled or delivery.state == FAILED
+            return job.canceled or ended or self._stop.is_set()
+
+        def push(offset: int, data: bytes) -> None:
+            nonlocal moved, sent
+            # Content-Range stays in plaintext positions; pieces are whole records.
+            body = cipher.encrypt_range(offset, data) if cipher else data
+            timeout = STALL_TIMEOUT
+            if offset + len(data) == size:  # answered once the whole file is checked and saved
+                timeout = max(timeout, size / FINISH_RATE)
+            give_up, failures = 0.0, 0
+            while True:
+                while job.paused and not errors and not over():
+                    time.sleep(0.2)
+                    moved = time.monotonic()  # a link that's gone afterwards gets its full time
+                with alone if failures else contextlib.nullcontext():
+                    if errors:
+                        return
+                    if over():
+                        errors.append(delivery.reason or "Canceled")
+                        return
+                    try:
+                        status, raw = delivery.link.request(
+                            peer,
+                            "PUT",
+                            f"{P2P}/offers/{delivery.remote_id}/files/{index}",
+                            body,
+                            {
+                                "Content-Type": "application/octet-stream",
+                                "Content-Length": str(len(body)),
+                                "Content-Range": f"bytes {offset}-{offset + len(data) - 1}/{size}",
+                                "X-OT-Secret": delivery.remote_secret,
+                            },
+                            timeout=timeout,
+                            connect_timeout=5.0,
+                            blocksize=_CHUNK,
                         )
-                        try:
-                            conn.request(
-                                "PUT",
-                                f"{P2P}/offers/{delivery.remote_id}/files/{index}",
-                                body=body,
-                                headers={
-                                    "Content-Type": "application/octet-stream",
-                                    "Content-Length": str(len(body)),
-                                    "Content-Range": f"bytes {offset}-{offset + len(data) - 1}/{size}",
-                                    "X-OT-Secret": delivery.remote_secret,
-                                },
-                                encode_chunked=False,
-                            )
-                            res = conn.getresponse()
-                            raw = res.read(100_000)
-                        except OSError:
-                            if attempt >= 3:
-                                return (
-                                    False,
-                                    f"Lost connection to {delivery.target.get('name', 'the receiver')}.",
-                                    "",
-                                )
-                            time.sleep(0.4 * (2**attempt))
-                            continue
-                        finally:
-                            conn.close()
-                        if res.status in (201, 308):
-                            offset += len(data)
-                            delivery.sent = before + offset
-                            hasher.update(data)
-                            break
-                        if res.status == 410:
-                            delivery.state = CANCELED
-                            return False, "Canceled by the receiver", ""
-                        if res.status in (400, 403, 404, 409, 413):
-                            try:
-                                payload = json.loads(raw)
-                            except ValueError:
-                                payload = {}
-                            return (
-                                False,
-                                _remote_message(payload, "The receiver rejected the file."),
-                                "",
-                            )
-                        if attempt >= 3:
-                            return (
-                                False,
-                                f"Lost connection to {delivery.target.get('name', 'the receiver')}.",
-                                "",
-                            )
-                        time.sleep(0.4 * (2**attempt))
+                    except OSError:
+                        status, raw = 0, b""
+                now = time.monotonic()
+                if status in (201, 308):
+                    with lock:
+                        sent += len(data)
+                        delivery.sent = before + sent
+                        job.active = moved = now  # still moving: don't time it out
+                        delivery.reconnecting = False
+                    return
+                if status == 410:
+                    delivery.state = CANCELED
+                    errors.append("Canceled by the receiver")
+                    return
+                if status in (400, 403, 404, 409, 413, 507):
+                    try:
+                        payload = json.loads(raw)
+                    except ValueError:
+                        payload = {}
+                    errors.append(_remote_message(payload, "The receiver rejected the file."))
+                    return
+                failures += 1
+                if failures == 1:  # often just a connection the receiver had closed
+                    give_up = now + 5
+                    continue
+                if now >= max(give_up, moved + RECONNECT_FOR):
+                    name = delivery.target.get("name", "the receiver")
+                    errors.append(f"Lost connection to {name}.")
+                    return
+                delivery.reconnecting = True
+                time.sleep(min(0.2 * 2**failures, 2.0))
+
+        try:
+            with (
+                _Path(str(path)).open("rb") as fh,
+                ThreadPoolExecutor(PIECES_AT_ONCE, "ot-piece") as pool,
+            ):
+                going: deque[Future[None]] = deque()
+                for offset in range(0, size, _CHUNK):
+                    data = fh.read(_CHUNK)
+                    last = offset + len(data) == size
+                    if len(data) < _CHUNK and not last:
+                        errors.append("Couldn’t read the staged file.")
+                    # The last one goes alone: its answer says the whole file is there.
+                    while going and (last or len(going) >= PIECES_AT_ONCE):
+                        going.popleft().result()
+                    if errors:
+                        break
+                    hasher.update(data)
+                    going.append(pool.submit(push, offset, data))
+                for piece in going:
+                    piece.result()
         except OSError:
             return False, "Couldn’t read the staged file.", ""
+        finally:
+            delivery.reconnecting = False
+        if errors:
+            return False, errors[0], ""
         return True, "", _claimed_digest(hasher)
 
     def receive_chunk(
@@ -2602,16 +2809,21 @@ class Mesh:
         from open_transfer.chunks import MAX_CHUNK_BYTES
 
         session = self._session_by_secret(session_id, secret or "")
+        whole = filecrypt.sealed_size(length or 0) if session.enc_salt else length or 0
+        if len(data) < whole:  # the link dropped mid-piece: not damaged, the sender sends it again
+            raise MeshError(408, "incomplete_upload", "The piece was cut short.")
         with self._lock:
             if session.state in {DECLINED, EXPIRED, CANCELED}:
                 raise MeshError(410, session.state, session.reason or "This transfer was stopped.")
-            if session.state not in {ACCEPTED, RECEIVING}:
-                raise MeshError(409, "not_accepted", "The receiver hasn’t accepted yet.")
             if not 0 <= index < len(session.files):
                 raise MeshError(404, "not_found", "No such file in this transfer.")
             item = session.files[index]
-            if item.state == DONE:
+            if item.state == DONE:  # our answer to its last piece got lost: say so again
                 return {"received": item.size, "total": item.size, "done": True}
+            if item.saving:
+                raise MeshError(503, "saving", "Still saving this file.")  # asked again soon
+            if session.state not in {ACCEPTED, RECEIVING}:
+                raise MeshError(409, "not_accepted", "The receiver hasn’t accepted yet.")
             if item.state not in {"waiting", RECEIVING, FAILED}:
                 raise MeshError(409, "not_accepted", "The receiver hasn’t accepted yet.")
             if total != item.size:
@@ -2651,13 +2863,22 @@ class Mesh:
             received = store.chunks.append(key, offset, data)
         except (KeyError, ValueError) as exc:
             raise MeshError(400, "bad_range", "Chunk is outside the file.") from exc
-        with self._lock:  # apps send pieces in order: hash as they come
+        status: dict[str, Any] = dict(store.chunks.status(key) or {})
+        part = store.chunks.path(key)
+        with self._lock:  # hash as they come: a few travel together, so not always in order
             if offset == 0:
                 item.hasher, item.hashed = hashlib.sha256(), 0
             if item.hasher is not None and offset == item.hashed:
                 item.hasher.update(data)
                 item.hashed += len(data)
-        status: dict[str, Any] = dict(store.chunks.status(key) or {})
+            ahead = status.get("contiguous", 0) - item.hashed  # those that overtook this one
+            if item.hasher is not None and ahead > 0 and part:
+                with contextlib.suppress(OSError), part.open("rb") as fh:
+                    fh.seek(item.hashed)
+                    while ahead > 0 and (data := fh.read(min(CHUNK, ahead))):
+                        item.hasher.update(data)
+                        item.hashed += len(data)
+                        ahead -= len(data)
         with self._lock:
             item.received = received
         if received < total:
@@ -2668,11 +2889,15 @@ class Mesh:
                 "ranges": status.get("ranges", []),
             }
         # Last chunk: publish and mark done (same tail as receive_file).
+        with self._lock:
+            if item.saving:
+                raise MeshError(503, "saving", "Still saving this file.")
+            item.saving = True
         try:
             saved = store.finish_chunked(key, item.name, max_size=self.config.max_upload_size)
         except (StorageError, OSError, ValueError) as exc:
             with self._lock:
-                item.state = FAILED
+                item.state, item.saving = FAILED, False
                 item.error = str(exc) if isinstance(exc, StorageError) else "Interrupted"
                 self._maybe_finish(session)
             raise
@@ -2684,7 +2909,7 @@ class Mesh:
         saved = self._place(store, session, item, saved)
         with self._lock:
             item.state, item.saved_name, item.received = DONE, saved.name, item.size
-            item.sha256, item.hasher = digest, None
+            item.sha256, item.hasher, item.saving = digest, None, False
             item.mac = filecrypt.verify_mac(cipher.key, digest) if cipher else ""
             self._maybe_finish(session)
         if session.target == self.id:
@@ -2712,7 +2937,8 @@ class Mesh:
     # after one use). Invite links extend that idea to browsers: the owner
     # mints a single-use URL (``/?invite=…``) that lets exactly one visitor
     # in — even past the PIN — then expires. Handy for guests: no PIN to read
-    # out loud, no lingering access after they leave.
+    # out loud, no lingering access after they leave. A guest isn't paired: their
+    # files ask first, and they're signed out after GUEST_TTL or when removed.
 
     def create_invite(self, *, ttl: float = 600.0, single_use: bool = True) -> dict[str, Any]:
         import secrets as _secrets
@@ -2723,8 +2949,7 @@ class Mesh:
             # Prune expired/used tokens so the dict can't grow forever.
             for key, inv in list(self._invites.items()):
                 created = float(str(inv.get("created", 0)))
-                ttl = float(str(inv.get("ttl", 600)))
-                if inv.get("used") or now - created > ttl:
+                if inv.get("used") or now - created > float(str(inv.get("ttl", 600))):
                     self._invites.pop(key, None)
             self._invites[token] = {
                 "created": now,
@@ -2752,6 +2977,59 @@ class Mesh:
                 inv["used"] = True
             return True
 
+    def cancel_invite(self, token: str) -> bool:
+        """The link stops working. False if it was used or had already run out."""
+        with self._lock:
+            live = self.redeem_invite(token)
+            self._invites.pop(token, None)
+        return live
+
+    def add_guest(self, visitor_id: str, name: str) -> None:
+        with self._lock:
+            self._guests[visitor_id] = {"name": name, "until": time.time() + GUEST_TTL}
+            self._save_guests()
+
+    def is_guest(self, visitor_id: str) -> bool:
+        with self._lock:
+            guest = self._guests.get(visitor_id)
+            return guest is not None and guest["until"] > time.time()
+
+    def guests(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {"id": key, "name": guest["name"], "until": round(guest["until"])}
+                for key, guest in self._guests.items()
+                if self.is_guest(key)
+            ]
+
+    def forget_guest(self, visitor_id: str) -> bool:
+        """They signed out, or were let in another way (the PIN, or pairing)."""
+        with self._lock:
+            found = self.is_guest(visitor_id)
+            if self._guests.pop(visitor_id, None):
+                self._save_guests()
+        return found
+
+    def remove_guest(self, visitor_id: str) -> bool:
+        """The owner ends a guest's visit: signed out, and what they were sending stops."""
+        if not self.forget_guest(visitor_id):
+            return False
+        with self._lock:
+            self._visitors.pop(visitor_id, None)
+        for job in self._jobs_snapshot():
+            if job.owner == visitor_id and not job.finished:
+                self.cancel_job(job.id, visitor_id, quiet=True)
+        self._bump()
+        return True
+
+    def _save_guests(self) -> None:
+        now = time.time()
+        self._guests = {k: g for k, g in self._guests.items() if g["until"] > now}
+        try:
+            write_private(self._guests_path, self._guests)
+        except OSError:
+            log.warning("Could not save guests to %s", self._guests_path)
+
     def invite_info(self) -> dict[str, Any]:
         with self._lock:
             now = time.monotonic()
@@ -2774,6 +3052,10 @@ class Mesh:
         job.finished = job.finished or time.monotonic()
         for delivery in job.deliveries.values():
             self._cancel_delivery(delivery)
+
+    def pause_job(self, job_id: str, viewer: Viewer, paused: bool) -> None:
+        job = self.job_for(job_id, viewer)
+        job.paused, job.active = paused, time.monotonic()
 
     def cancel_target(self, job_id: str, viewer: Viewer, target_id: str) -> None:
         job = self.job_for(job_id, viewer)
@@ -2803,7 +3085,9 @@ class Mesh:
 
             self._executor.submit(tell)
 
-    def retry_job(self, job_id: str, viewer: Viewer, targets: list[str] | None = None) -> Job:
+    def retry_job(
+        self, job_id: str, viewer: Viewer, targets: list[str] | None = None, send_id: str = ""
+    ) -> Job:
         """Re-offer a finished job's files to targets that didn't get them.
 
         Used for "Retry" after a decline / failure / expiry: creates a brand
@@ -2828,7 +3112,7 @@ class Mesh:
         files = [
             {"name": f["name"], "size": f["size"], "mime": f.get("mime", "")} for f in job.files
         ]
-        return self.create_job(viewer, ids, files, retry=True)
+        return self.create_job(viewer, ids, files, retry=True, send_id=send_id)
 
     # ------------------------------------------------- direct (browser↔browser)
     #
@@ -3130,12 +3414,15 @@ class Mesh:
             for d in job.deliveries.values():
                 if d.session is not None or d.view_state() not in {ACCEPTED, "sending"}:
                     continue
-                if d.sent == 0 and idle > OFFER_TTL * 2:
+                if d.sent == 0 and idle > OFFER_TTL * 2 and not job.paused:
                     reason = "Nothing was sent: the window sending it closed. Choose the files again to send them."
+                elif job.paused and idle > RECEIVE_IDLE:
+                    reason = "Paused for over 10 minutes, so it stopped. Retry to send it."
                 elif d.sent and idle > RECEIVE_IDLE:
                     reason = "Stopped partway: the window sending it closed. Choose the files again to send them."
                 else:
                     continue
+                d.reason = reason  # first: what's sending it reads it
                 self._cancel_delivery(d)  # tells the receiver
                 d.canceled, d.state, d.reason = False, FAILED, reason  # failed, not canceled by you
             if not job.finished and all(d.view_state() in FINAL for d in job.deliveries.values()):
@@ -3176,6 +3463,7 @@ class Mesh:
         while not self._stop.wait(2.0):
             now = time.monotonic()
             self._expire_sessions(now)
+            self._offers_over()
             if now - last_sweep >= 3600:  # staged pieces a crash left behind
                 last_sweep = now
                 self.storage.chunks.cleanup()
@@ -3348,6 +3636,8 @@ class Mesh:
                 entry["paired"] = p.id in paired
                 if p.online and p.rtt >= 0:
                     entry["rtt"] = round(p.rtt)
+                if p.slow_since and time.monotonic() - p.slow_since >= SLOW_AFTER:
+                    entry["slow"] = True
                 entry["reachable"] = p.reachable is not False
                 if p.accepts == "paired":
                     entry["accepts"] = "paired"
@@ -3471,6 +3761,7 @@ class Mesh:
                     "reason": d.reason or (d.session.reason if d.session else ""),
                     "sent": min(sent, total),
                     "direct": d.direct,
+                    "reconnecting": d.reconnecting,
                     "encrypted": d.encrypted if d.peer is not None else None,
                     "authenticated": d.enc_auth,
                     "security": self._delivery_security(job, d),
@@ -3486,7 +3777,6 @@ class Mesh:
             "targets": targets,
             "canceled": job.canceled,
             "finished": bool(job.finished),
-            "fast": job.fast,
         }
 
     def state_for(self, viewer: Viewer) -> dict[str, Any]:
@@ -3734,6 +4024,7 @@ class _Sink:
         self.reader = _QueueReader(self._count)
         self.ok = False
         self.error = ""
+        self.lost = False  # the link to another app failed: it may have the file all the same
         self._finished = threading.Event()
         self._thread = threading.Thread(target=self._run, name="ot-send", daemon=True)
 
@@ -3742,12 +4033,13 @@ class _Sink:
         return not self._finished.is_set() and not self.delivery.canceled
 
     def _count(self, n: int) -> None:
-        self.delivery.sent += n
+        with self.mesh._lock:  # a few files of one send go out at the same time
+            self.delivery.sent += n
         self.job.active = time.monotonic()
 
     def start(self) -> None:
-        if self.delivery.session is None:
-            self.delivery.state = "sending"
+        if self.delivery.session is None and self.delivery.state == ACCEPTED:
+            self.delivery.state = "sending"  # (another file of this send may have just failed)
         self._thread.start()
 
     def feed(self, chunk: bytes) -> None:
@@ -3788,6 +4080,7 @@ class _Sink:
                 self._put_remote()
             self.ok = True
         except Exception as exc:
+            self.lost = self.delivery.session is None and isinstance(exc, OSError)
             self.error = self.error or _describe_error(exc, self.delivery)
             log.debug("delivery to %s failed", self.target_id, exc_info=True)
         finally:
@@ -3803,37 +4096,26 @@ class _Sink:
                 self.reader, self.mesh._send_cipher(self.delivery, self.index, self.size)
             )
             length = filecrypt.sealed_size(self.size)
-        conn = http.client.HTTPConnection(
-            peer.host,
-            peer.port,
-            timeout=STALL_TIMEOUT,
-            blocksize=FAST_CHUNK if self.job.fast else CHUNK,
+        status, raw = self.delivery.link.request(
+            peer,
+            "PUT",
+            f"{P2P}/offers/{self.delivery.remote_id}/files/{self.index}",
+            body,
+            {
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(length),
+                "X-OT-Secret": self.delivery.remote_secret,
+            },
         )
-        try:
-            conn.request(
-                "PUT",
-                f"{P2P}/offers/{self.delivery.remote_id}/files/{self.index}",
-                body=body,
-                headers={
-                    "Content-Type": "application/octet-stream",
-                    "Content-Length": str(length),
-                    "X-OT-Secret": self.delivery.remote_secret,
-                },
-                encode_chunked=False,
-            )
-            res = conn.getresponse()
-            raw = res.read(100_000)
-        finally:
-            conn.close()
-        if res.status != 201:
+        if status != 201:
             try:
                 data = json.loads(raw)
             except ValueError:
                 data = {}
-            if res.status == 410:
+            if status == 410:
                 self.delivery.state = CANCELED
             raise MeshError(
-                res.status, "remote", _remote_message(data, "The receiver rejected the file.")
+                status, "remote", _remote_message(data, "The receiver rejected the file.")
             )
 
 
@@ -3992,7 +4274,7 @@ def _parse_address(address: str) -> tuple[str, int]:
         port = int(port_text) if port_text else 5000
     except ValueError:
         port = 0
-    if not host or not 1 <= port <= 65535 or any(c in host for c in " @[]"):
+    if not host or not 1 <= port <= 65535 or re.search(r"[\x00-\x20\x7f@\[\]]", host):
         raise MeshError(400, "bad_address", "Enter an address like 192.168.1.20:5000.")
     return host, port
 

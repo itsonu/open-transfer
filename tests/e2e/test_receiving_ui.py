@@ -131,6 +131,7 @@ def test_turning_on_notifications(devices: list[Server], browser) -> None:  # ty
     pg = ctx.new_page()
     try:
         pg.goto(alpha.url)
+        pg.click("#device-button")
         button = pg.locator("#notify-button")
         expect(button).to_be_visible(timeout=10_000)
         expect(button).to_have_attribute("aria-label", "Turn on notifications")

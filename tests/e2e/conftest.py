@@ -29,6 +29,17 @@ def browser() -> Iterator[object]:
         b.close()
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> None:
+    """Close every page while its app still runs. One left open asks the next test's app
+    (same port, same owner) for news, and takes messages meant for that test's page."""
+    browser = getattr(item, "funcargs", {}).get("browser")
+    for context in browser.contexts if browser else []:
+        for pg in context.pages:
+            pg.unroute_all(behavior="ignoreErrors")
+        context.close()
+
+
 @pytest.fixture
 def page(browser):  # type: ignore[no-untyped-def]
     context = browser.new_context(accept_downloads=True)
