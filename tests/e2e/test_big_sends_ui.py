@@ -93,6 +93,43 @@ def test_pausing_many_files_and_going_on_sends_each_once(  # type: ignore[no-unt
     assert arrived(devices[1]) == files  # all of them, and no "note 03 (1).txt"
 
 
+@pytest.mark.parametrize("big", [False, True], ids=["small", "big"])
+def test_a_send_goes_on_after_the_page_lost_its_app(  # type: ignore[no-untyped-def]
+    devices, page, second_page, tmp_path, big: bool
+) -> None:
+    """The page gave up, and the row stayed at 0% with no Pause and no Retry."""
+    files = many_files(tmp_path / "pick", 12)
+    if big:
+        film = tmp_path / "pick" / "film.mov"
+        film.write_bytes(b"film" * 5_000_000)
+        files = {"film.mov": film.read_bytes()}
+    page.add_init_script(f"({SLOW_PIECES if big else SLOW_UPLOADS})()")
+    offer(page, second_page, devices, [tmp_path / "pick" / name for name in sorted(files)])
+    expect(page.get_by_role("button", name="Pause sending")).to_be_visible(timeout=10_000)
+    page.context.set_offline(True)
+    page.wait_for_timeout(6000 if big else 1500)  # a big file's pieces are tried for 3 s
+    expect(page.get_by_role("button", name="Pause sending")).to_be_visible()
+    page.context.set_offline(False)
+    # Not the notice: "Reconnected" may take its place.
+    expect(page.locator("#history-list .history-dir")).to_have_text("Sent", timeout=20_000)
+    assert arrived(devices[1]) == files  # each once
+
+
+def test_a_file_that_is_gone_is_named(devices, page, second_page, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Looks like a lost link to the page, but trying again would never end."""
+    many_files(tmp_path / "pick", 1)
+    page.goto(devices[0].url)
+    second_page.goto(devices[1].url)
+    tile(page, "Bravo").locator(".device-button").click(timeout=10_000)
+    page.set_input_files("#file-input", str(tmp_path / "pick" / "note 00.txt"))
+    page.click("#send-go")
+    (tmp_path / "pick" / "note 00.txt").unlink()
+    second_page.click("#incoming-accept", timeout=10_000)
+    expect(page.locator(".toast")).to_contain_text("Can’t read “note 00.txt”", timeout=10_000)
+    expect(page.get_by_role("button", name="Cancel note 00.txt")).to_have_count(0)  # it's over
+    expect(second_page.locator("#incoming-list li")).to_have_count(0, timeout=10_000)
+
+
 def test_a_lost_link_says_reconnecting(devices, page, second_page, tmp_path) -> None:  # type: ignore[no-untyped-def]
     film = tmp_path / "film.mov"
     film.write_bytes(b"film" * 1_500_000)
