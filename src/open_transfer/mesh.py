@@ -76,7 +76,6 @@ from open_transfer.devices import (
 from open_transfer.discovery import Discovery
 from open_transfer.history import History
 from open_transfer.security import RateLimiter, log_safe
-from open_transfer.shelf import Shelf
 from open_transfer.storage import (
     FileInfo,
     IncompleteUpload,
@@ -89,7 +88,6 @@ from open_transfer.storage import (
 from open_transfer.sync.clients import ClientStore
 from open_transfer.sync.engine import SyncEngine
 from open_transfer.sync.store import SyncStore
-from open_transfer.watch import Watch
 
 log = logging.getLogger("open_transfer")
 
@@ -481,6 +479,10 @@ class Mesh:
             meet=self._meet,
             clients=ClientStore(state),
         )
+        # Here, not at the top: both of them name Mesh in their types.
+        from open_transfer.shelf import Shelf
+        from open_transfer.watch import Watch
+
         self.watch = Watch(self)
         self.shelf = Shelf(self, state)
 

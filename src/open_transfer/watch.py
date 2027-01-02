@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from flask import Flask, Response, abort, jsonify, request
 from werkzeug.datastructures import Headers
+from werkzeug.exceptions import BadGateway, NotFound
 
 from open_transfer import filecrypt, picker
 from open_transfer.devices import sign
@@ -307,9 +308,9 @@ class Watch(Theirs):
             except LookupError:
                 with self._lock:
                     self._theirs.pop(device_id, None)  # ask again: what we knew is old
-                abort(404, "This video isn’t shared any more.")
+                raise NotFound("This video isn’t shared any more.") from None
             except (OSError, http.client.HTTPException):
-                abort(502, f"Can’t reach {peer.name}.")
+                raise BadGateway(f"Can’t reach {peer.name}.") from None
             cipher = filecrypt.Cipher(
                 filecrypt.file_key(key, salt, peer.id, self.mesh.id, token, 0, size), size
             )
