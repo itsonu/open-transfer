@@ -1798,9 +1798,12 @@ async function decide(accept) {
   } catch (err) {
     toast(err.message, { tone: "error", icon: "alert" });
   }
-  mesh.promptId = null;
-  ignoreTapsOn($("#incoming-dialog"));
-  $("#incoming-dialog").close();
+  // A poll may have moved on to the next request meanwhile: leave that one open.
+  if (mesh.promptId === id) {
+    mesh.promptId = null;
+    ignoreTapsOn($("#incoming-dialog"));
+    $("#incoming-dialog").close();
+  }
   mesh.etag = null;
   ctx.requestPoll();
 }

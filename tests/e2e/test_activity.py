@@ -102,12 +102,46 @@ def test_new_sends_wait_their_turn(
     expect(queued).to_have_count(0, timeout=10_000)
     expect(page.locator(".job", has_text="file-4.txt")).to_be_visible()
     second_page.locator("#incoming-accept").click(timeout=10_000)  # file 2
+    expect(second_page.locator("#incoming-dialog")).to_contain_text("file-4.txt", timeout=10_000)
     second_page.wait_for_timeout(500)  # the second tap of a double tap mustn't accept this one
     second_page.locator("#incoming-accept").click(timeout=10_000)  # file 4
     expect(page.locator(".job", has_text="file-4.txt").locator(".job-target")).to_contain_text(
         "Delivered", timeout=10_000
     )
     assert not (bravo.root / "file-3.txt").exists()
+
+
+def test_a_late_answer_closes_only_its_own_request(
+    devices: list[Server], page, second_page, tmp_path: Path
+) -> None:  # type: ignore[no-untyped-def]
+    """The next request came up while the first "accept" was unanswered, and closed with it."""
+    alpha, bravo, _ = devices
+    page.goto(alpha.url)
+    second_page.goto(bravo.url)
+    expect(tile(page, "Bravo")).to_be_visible(timeout=10_000)
+    for i in (1, 2):
+        path = tmp_path / f"late-{i}.txt"
+        path.write_text(str(i))
+        send_file(page, "Bravo", path)
+    dialog = second_page.locator("#incoming-dialog")
+    expect(dialog).to_contain_text("late-1.txt", timeout=10_000)
+    second_page.evaluate("""() => {
+      const real = window.fetch;
+      const held = new Promise((go) => { window.answer = go; });
+      window.fetch = async (...args) => {
+        const res = await real(...args);
+        if (String(args[0]).endsWith("/accept")) await held;
+        return res;
+      };
+    }""")
+    dialog.locator("#incoming-accept").click()
+    expect(dialog).to_contain_text("late-2.txt", timeout=10_000)
+    second_page.evaluate("window.answer()")
+    second_page.wait_for_timeout(500)  # past the second tap of a double tap
+    dialog.locator("#incoming-accept").click(timeout=5_000)
+    expect(page.locator(".job", has_text="late-2.txt").locator(".job-target")).to_contain_text(
+        "Delivered", timeout=10_000
+    )
 
 
 def test_the_connection_dot_shows_only_when_slow(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]

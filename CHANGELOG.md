@@ -35,6 +35,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **A big file no longer needs twice its size on the receiving device.** The finished file is moved into place, not copied. A copy that took over a minute could also make the sender report a saved file as failed.
 - **Pause really pauses.** Between two apps, a big file went on after **Pause**: only the step inside the sending device stopped. Now at most the few pieces on their way still arrive, and the row shows how much did, not “Paused at 98%”. Paused for over ten minutes, a send ends and can be retried. There is no **Pause** while files go straight to a browser, where it did nothing.
 - **A file that arrived is no longer called failed** because the answer to its last piece, or to a small file, got lost. The sender asks whether it is there.
+- **A second request no longer disappears.** When two requests waited and the answer to the first came back slowly, it also closed the second one, which never came back, and its sender waited in vain. (The 4.2.0 on Google Play doesn't have this fix yet.)
 - **The second tap of a double tap does nothing.** After **Send** it opened Watch, and after **Accept** the file picker, because the bar or the request had just closed. Taps in that spot are ignored for 0.4 seconds.
 - **Android: a request's notification goes away when the request is over**: answered on any screen, taken back or expired.
 - **Nothing is sent twice by accident.** Each send has an id, so a double click, or pressing **Send** or **Retry** again when the answer got lost, is still one send: the other device is asked once. **Send** is off from the first press, and the page asks again by itself when no answer comes.
@@ -354,7 +355,7 @@ The project is now **Open Transfer**: a rewrite of the original Flask "File Tran
 - Unrelated packet-sniffing and network-scanning scripts (`get.py`, `get2.py`, `scan.py`), the duplicate `backup.py`, the unused Tkinter import and IDE settings.
 
 [Unreleased]: https://github.com/itsonu/open-transfer/compare/v4.2.0...HEAD
-[4.2.0]: https://github.com/itsonu/open-transfer/compare/v4.1.2...v4.2.0
+[4.2.0]: https://github.com/itsonu/open-transfer/compare/v4.1.1...v4.2.0
 [4.1.2]: https://github.com/itsonu/open-transfer/compare/v4.1.1...v4.1.2
 [4.1.1]: https://github.com/itsonu/open-transfer/compare/v4.1.0...v4.1.1
 [4.1.0]: https://github.com/itsonu/open-transfer/compare/v4.0.0...v4.1.0
