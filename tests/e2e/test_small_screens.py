@@ -151,6 +151,8 @@ def test_the_file_name_wins_in_activity(browser, devices: list[Server], width: i
     page.route("**/api/history*", history)
     page.goto(devices[0].url + "/#recent")
     expect(page.locator(".history-row")).to_have_count(4)
+    # The same letters everywhere: Linux without a phone's or a computer's usual font has a far wider one.
+    page.evaluate("document.documentElement.style.setProperty('--font', 'Arial')")
     rows = page.evaluate("""() => [...document.querySelectorAll(".history-row")].map((row) => {
         const box = (s) => row.querySelector(s).getBoundingClientRect();
         const title = row.querySelector(".row-title");

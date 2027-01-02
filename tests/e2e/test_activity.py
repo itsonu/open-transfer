@@ -101,9 +101,11 @@ def test_new_sends_wait_their_turn(
     second_page.locator("#incoming-decline").click(timeout=10_000)
     expect(queued).to_have_count(0, timeout=10_000)
     expect(page.locator(".job", has_text="file-4.txt")).to_be_visible()
+    expect(second_page.locator("#incoming-dialog")).to_contain_text("file-2.txt", timeout=10_000)
+    second_page.wait_for_timeout(500)  # the second tap of a double tap mustn't accept this one
     second_page.locator("#incoming-accept").click(timeout=10_000)  # file 2
     expect(second_page.locator("#incoming-dialog")).to_contain_text("file-4.txt", timeout=10_000)
-    second_page.wait_for_timeout(500)  # the second tap of a double tap mustn't accept this one
+    second_page.wait_for_timeout(500)  # …nor this one
     second_page.locator("#incoming-accept").click(timeout=10_000)  # file 4
     expect(page.locator(".job", has_text="file-4.txt").locator(".job-target")).to_contain_text(
         "Delivered", timeout=10_000

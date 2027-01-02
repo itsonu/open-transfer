@@ -159,6 +159,7 @@ def test_list_survives_a_file_growing_on_disk(server: Server, page) -> None:  # 
     growing.write_bytes(b"x" * 1000)
     page.goto(server.url)
     sync_api.expect(page.locator(".file-row")).to_have_count(2)
+    sync_api.expect(page.locator("#connection")).to_have_attribute("data-state", "online")
     with growing.open("ab") as fh:
         fh.write(b"x" * 2_000_000)
     # A rendering error would be caught by the poller and shown as "Reconnecting…",

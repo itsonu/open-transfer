@@ -656,8 +656,10 @@ def test_macos_is_asked_not_to_slow_a_hidden_app(
     process = SimpleNamespace(processInfo=Info)
     monkeypatch.setitem(sys.modules, "Foundation", SimpleNamespace(NSProcessInfo=process))
     monkeypatch.setattr(sys, "platform", "darwin")
-    node = desktop._start_node(Config(storage_dir=tmp_path, port=0, discovery=False))
-    node.stop()
+    # Not a real one: on Linux and Windows it would look for the Mac's keychain.
+    node = SimpleNamespace(start=lambda: None)
+    monkeypatch.setattr("open_transfer.node.Node", lambda config: node)
+    assert desktop._start_node(Config(storage_dir=tmp_path, port=0, discovery=False)) is node
     assert len(asked) == 1
     assert asked[0] & 0x00FFFFFF
     assert not asked[0] & 1 << 20  # the Mac itself may still sleep

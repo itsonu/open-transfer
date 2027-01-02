@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import signal
@@ -32,6 +33,19 @@ def long_film(tmp_path: Path) -> Path:
         check=True,
     )  # fmt: skip
     return out
+
+
+@pytest.fixture
+def file_dialog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Linux offers Add only with a screen and a file dialog, and a test machine has neither.
+    Ask for it before the apps start; ``choose`` answers in its place."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for program in ("zenity", "xdg-open"):
+        (fake / program).write_text("#!/bin/sh\n")
+        (fake / program).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("DISPLAY", ":0")
 
 
 LIST = "fetch('/api/shelf').then(r => r.json())"
@@ -104,6 +118,7 @@ def switch(page, name: str):  # type: ignore[no-untyped-def]
     return page.locator("#shelf-devices .switch-row", has_text=name).locator("input")
 
 
+@pytest.mark.usefixtures("file_dialog")
 def test_an_empty_shelf_says_what_goes_there(devices: list[Server], page) -> None:  # type: ignore[no-untyped-def]
     page.goto(devices[0].url)
     page.locator("#dock .dock-item", has_text="Shelf").click()
@@ -128,6 +143,7 @@ def test_a_visitor_never_sees_a_shelf(server: Server, page) -> None:  # type: ig
     assert asked == []
 
 
+@pytest.mark.usefixtures("file_dialog")
 def test_adding_files_asks_who_and_suggests_the_last_choice(  # type: ignore[no-untyped-def]
     devices: list[Server], page, second_page, third_page
 ) -> None:
