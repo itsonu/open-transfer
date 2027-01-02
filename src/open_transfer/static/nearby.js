@@ -1172,7 +1172,27 @@ function stopUploads(job) {
   if (going.length) job.fileLoaded = 0; // small files start again; a big one goes on from here
 }
 
+/** This page lost its app: go on once it answers, unless it's the file that can't be read. */
+function linkLost(job, file) {
+  clearTimeout(job.again);
+  const again = setTimeout(async () => {
+    const targets = serverJob(job.id)?.targets || [];
+    if (targets.every((t) => FINAL.has(t.state))) return relayDone(job); // it ended meanwhile
+    try {
+      await (await file.slice(0, 1)).arrayBuffer();
+    } catch {
+      cancelJob(job); // or the other device waits for it
+      toast(`Can’t read “${file.name}”. Choose it again.`, { tone: "error", icon: "alert" });
+      return;
+    }
+    if (job.again === again) uploadNext(job); // else another file's answer did that
+  }, 1000);
+  job.again = again;
+}
+
 function uploadNext(job) {
+  clearTimeout(job.again);
+  job.again = null;
   if (job.state === "finished" || job.paused || !job.relayRunning) return;
   while (job.sent.has(job.index)) job.index += 1; // all before this one are there
   let index = job.index;
@@ -1228,9 +1248,9 @@ function uploadNext(job) {
   });
   xhr.addEventListener("error", () => {
     if (job.xhrs.get(index) !== going) return;
-    job.error = "Connection lost. Check your Wi-Fi and try again.";
-    relayDone(job);
-    toast(job.error, { tone: "error", icon: "alert" });
+    job.xhrs.delete(index);
+    loaded(0);
+    linkLost(job, file);
   });
   xhr.addEventListener("timeout", () => {
     if (job.xhrs.get(index) !== going) return;
@@ -1274,6 +1294,7 @@ async function uploadNextChunked(job) {
       return; // pauseJob or cancelJob did that
     }
     if (job.state === "finished") return;
+    if (!err.status) return linkLost(job, file);
     const message = err.message || "Sending failed. Retry to resume where it stopped.";
     job.error = message;
     relayDone(job);
